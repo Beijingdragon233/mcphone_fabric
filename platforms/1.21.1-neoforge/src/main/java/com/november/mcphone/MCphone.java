@@ -47,6 +47,7 @@ public class MCphone {
                         long epoch = com.november.mcphone.core.script.server.ScriptHost.newEpoch(p);
                         // S17 Stage 2：把 serverId / epoch / 部署表随握手下发（只含该玩家被授权的动作，UX）
                         com.november.mcphone.core.script.server.HandshakeService.pushTo(p, epoch);
+                        com.november.mcphone.feature.settings.WallpaperSync.syncTo(p);
                     }
                 });
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(

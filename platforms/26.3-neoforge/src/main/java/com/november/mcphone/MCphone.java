@@ -55,6 +55,7 @@ public final class MCphone {
                     if (event.getEntity() instanceof net.minecraft.server.level.ServerPlayer player) {
                         long epoch = com.november.mcphone.core.script.server.ScriptHost.newEpoch(player);
                         com.november.mcphone.core.script.server.HandshakeService.pushTo(player, epoch);
+                        com.november.mcphone.feature.settings.WallpaperSync.syncTo(player);
                     }
                 });
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(

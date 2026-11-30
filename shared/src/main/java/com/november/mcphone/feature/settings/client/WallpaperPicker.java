@@ -15,7 +15,6 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 
 import java.util.List;
-import java.util.Locale;
 
 /**
  * 壁纸选择器 —— 在手机屏幕区域内展示壁纸缩略图列表。
@@ -294,19 +293,25 @@ public final class WallpaperPicker {
         }
 
         if (hoveredIdx == -4) {
-            // 弹窗必须在【后台线程】上开：pickImage 会一直等到玩家选完，
+            if (ImagePicker.isPicking()) return false;
+            // 弹窗与文件复制都在【后台线程】上跑：pickImage 会一直等到玩家选完，
             // 放在渲染线程上会把游戏整个冻住（连窗口都不重绘）。
-            // 选完再回主线程导入并刷新列表——importFile 是写盘，刷新要碰贴图。
+            // 选完并复制进壁纸目录后，回到主线程刷新列表并自动发包更换为该壁纸。
             Util.backgroundExecutor().execute(() -> {
-                java.nio.file.Path picked = ImagePicker.pickImage(
-                        name -> name.toLowerCase(Locale.ROOT).endsWith(".png"));
+                java.nio.file.Path picked = ImagePicker.pickImage(WallpaperStore.SUPPORTED_EXTENSIONS);
                 if (picked == null) return;
-                Minecraft.getInstance().execute(() -> {
-                    WallpaperStore.importFile(picked);
+                String imported = WallpaperStore.importFile(picked);
+                if (imported == null) return;
+                Minecraft mc = Minecraft.getInstance();
+                if (mc == null) return;
+                mc.execute(() -> {
                     WallpaperStore.refresh();
+                    if (WallpaperStore.findEntry(imported) != null && mc.getConnection() != null) {
+                        MCphoneNetwork.sendToServer(new SetWallpaperPacket(imported));
+                    }
                 });
             });
-            return false;   // 留在这一页：导入完成后新图就在眼前
+            return false;   // 留在这一页：导入并自动更换后新图与背景同步生效
         }
 
         if (hoveredIdx == -2) {

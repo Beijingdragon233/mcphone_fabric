@@ -57,6 +57,26 @@ public class ImagePickerTest {
         check(!ImagePicker.isImageName("png."), "只有点没有后缀不应被接受");
         check(!ImagePicker.isImageName(null), "null 不应被接受");
 
+        // ---- 格式筛选与 Windows 资源管理器 Filter 构造 ----
+        check(ImagePicker.resolveExtensions(name -> name.toLowerCase(java.util.Locale.ROOT).endsWith(".png"))
+                        .equals(List.of("png")),
+                "仅收 PNG 的 Predicate 应解析出 [png]");
+        check(ImagePicker.resolveExtensions(null).equals(List.of("png", "jpg", "jpeg", "gif", "bmp")),
+                "null 过滤应返回默认图片后缀集合");
+        check(ImagePicker.normalizeExtensions(List.of(".PNG", "jpg", "png", "bad/ext", ""))
+                        .equals(List.of("png", "jpg")),
+                "normalizeExtensions 应去重、去前导点并过滤非法后缀");
+        check(ImagePicker.buildWindowsFilter("图片文件", List.of("png"))
+                        .equals("图片文件 (*.png)|*.png"),
+                "单格式 Windows Filter 格式应为 描述 (*.png)|*.png");
+        check(ImagePicker.buildWindowsFilter("图片|文件", List.of("png", "jpg"))
+                        .equals("图片 文件 (*.png;*.jpg)|*.png;*.jpg"),
+                "Windows Filter 应清洗描述中的竖线并用分号分隔多后缀");
+        check(ImagePicker.matchesExtension("WALL.PNG", List.of("png")),
+                "matchesExtension 应大小写不敏感");
+        check(!ImagePicker.matchesExtension("wall.jpg", List.of("png")),
+                "仅限 PNG 时不应匹配 JPG");
+
         // ---- decode：尺寸与不放大 ----
         Path tmp = Files.createTempDirectory("mcphone-picker-test");
 

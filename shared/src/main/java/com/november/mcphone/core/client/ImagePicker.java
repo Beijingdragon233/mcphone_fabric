@@ -25,11 +25,21 @@ import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
+import java.awt.Window;
 import java.awt.event.ActionEvent;
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -37,35 +47,96 @@ import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 
 /**
- * 选一张图 —— {@link JFileChooser} 装在我们自己的 {@link JFrame} 里，用 FlatLaf 换掉灰色皮肤。
+ * 选一张图 —— 优先拉起系统原生的文件选择对话框（Windows 资源管理器 OpenFileDialog /
+ * macOS Finder / Linux zenity 或 kdialog），不可用时再回退到 Swing {@link JFileChooser}。
  *
- * <h2>为什么不用系统的原生选择器</h2>
+ * <h2>为什么改为独立进程拉起系统原生选择器</h2>
  *
- * 试过了，抬不起来。我们创建的任何窗口都能设成 always-on-top，于是浮在 Minecraft 的
- * 全屏窗口之上；而 Windows 原生的 {@code GetOpenFileName} 既不继承 {@code WS_EX_TOPMOST}，
- * 也不理会我们设的任何提示，它永远待在 z 序最底下——玩家点"选一张图"，什么都看不见，
- * 只会以为游戏卡住了。所以窗口得是我们自己的，外观改由 FlatLaf 提供。
+ * 原先在 JVM 内把 {@link JFileChooser} 同时塞进 {@link JFrame} 再调 {@code showOpenDialog(frame)}，
+ * 既会造出双窗口并触发组件重挂，在无 FlatLaf 的 Forge/NeoForge（走 WindowsLookAndFeel）下也容易
+ * 在选过一次之后出现焦点沉底或 EDT 卡死，表现为“选一次就不能再选”。
  *
- * <h2>线程</h2>
- *
- * 弹窗跑在 EDT 上，调用线程（渲染线程）在闩上等——这样游戏不冻住，
- * 鼠标移动、动画照常。这是 AtomChat 那边验证过的做法，原样沿用。
- *
- * <h2>与 AtomChat 版的差别</h2>
- *
- * 那边是独立 mod 的完整实现（含表情包专用的过滤与保存对话框）。这里只留手机需要的两件事：
- * 选一张图（壁纸/表情导入）、以及"打开文件夹"。缩略图解码复用 {@link ImageCodec}，
- * 不再单独维护一份解码器。
+ * Windows 侧通过 STA 模式的独立 PowerShell 进程创建带 {@code TopMost} 隐藏宿主窗体的
+ * {@code System.Windows.Forms.OpenFileDialog}（现代资源管理器对话框）：
+ * <ul>
+ *   <li>每次调用都是独立短生命周期进程，不污染 JVM 的 AWT/Swing/COM 状态，反复选择始终可用；</li>
+ *   <li>默认筛选可选格式，支持中文与任意 Unicode 路径（通过环境变量传参、UTF-8 临时文件回传）；</li>
+ *   <li>不受启动器 {@code -Djava.awt.headless=true} 影响；</li>
+ *   <li>带并发重入锁 {@link #PICKING}，防止一次未关时重复拉起多个窗口。</li>
+ * </ul>
  */
 public final class ImagePicker {
 
+    static final List<String> DEFAULT_EXTENSIONS = List.of("png", "jpg", "jpeg", "gif", "bmp");
+
+    private static final String ENV_TITLE = "MCPHONE_PICKER_TITLE";
+    private static final String ENV_FILTER = "MCPHONE_PICKER_FILTER";
+    private static final String ENV_DIR = "MCPHONE_PICKER_DIR";
+    private static final String ENV_OUT = "MCPHONE_PICKER_OUT";
+
+    /**
+     * Windows 原生资源管理器打开文件对话框脚本。
+     * 通过 -EncodedCommand 传入，避免命令行引号与管道符转义问题；
+     * 文本参数走环境变量，结果写 UTF-8 无 BOM 临时文件，避免控制台代码页乱码。
+     */
+    private static final String WINDOWS_PICKER_SCRIPT = String.join("\n",
+            "Add-Type -AssemblyName System.Windows.Forms",
+            "Add-Type -AssemblyName System.Drawing",
+            "[System.Windows.Forms.Application]::EnableVisualStyles()",
+            "$owner = New-Object System.Windows.Forms.Form",
+            "$owner.TopMost = $true",
+            "$owner.ShowInTaskbar = $false",
+            "$owner.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None",
+            "$owner.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual",
+            "$owner.Location = New-Object System.Drawing.Point(-32000, -32000)",
+            "$owner.Size = New-Object System.Drawing.Size(1, 1)",
+            "$owner.Opacity = 0.0",
+            "$owner.Show()",
+            "$owner.BringToFront()",
+            "$owner.Activate()",
+            "$dialog = $null",
+            "try {",
+            "    $dialog = New-Object System.Windows.Forms.OpenFileDialog",
+            "    if ($env:MCPHONE_PICKER_TITLE) { $dialog.Title = $env:MCPHONE_PICKER_TITLE }",
+            "    if ($env:MCPHONE_PICKER_FILTER) { $dialog.Filter = $env:MCPHONE_PICKER_FILTER }",
+            "    $dialog.FilterIndex = 1",
+            "    if ($env:MCPHONE_PICKER_DIR -and (Test-Path -LiteralPath $env:MCPHONE_PICKER_DIR -PathType Container)) {",
+            "        $dialog.InitialDirectory = $env:MCPHONE_PICKER_DIR",
+            "    }",
+            "    $dialog.RestoreDirectory = $true",
+            "    $dialog.Multiselect = $false",
+            "    $dialog.CheckFileExists = $true",
+            "    $dialog.CheckPathExists = $true",
+            "    $dialog.DereferenceLinks = $true",
+            "    if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {",
+            "        $utf8 = New-Object System.Text.UTF8Encoding($false)",
+            "        [System.IO.File]::WriteAllText($env:MCPHONE_PICKER_OUT, $dialog.FileName, $utf8)",
+            "    }",
+            "} finally {",
+            "    if ($dialog -ne $null) { $dialog.Dispose() }",
+            "    $owner.Close()",
+            "    $owner.Dispose()",
+            "}"
+    );
+
+    private static final String WINDOWS_PICKER_ENCODED = Base64.getEncoder()
+            .encodeToString(WINDOWS_PICKER_SCRIPT.getBytes(StandardCharsets.UTF_16LE));
+
+    private static final AtomicBoolean PICKING = new AtomicBoolean(false);
+    private static volatile Path lastDirectory;
     private static boolean lookAndFeelInstalled;
 
     private ImagePicker() {}
+
+    /** 当前是否已有文件选择对话框处于打开状态 */
+    public static boolean isPicking() {
+        return PICKING.get();
+    }
 
     /**
      * 选一张图。返回选中的路径，取消或失败返回 null。
@@ -73,6 +144,283 @@ public final class ImagePicker {
      * @param nameFilter 可选的额外过滤（如只收 {@code .png}）；null 表示收常见图片后缀
      */
     public static Path pickImage(Predicate<String> nameFilter) {
+        List<String> extensions = resolveExtensions(nameFilter);
+        Predicate<String> accept = nameFilter != null
+                ? nameFilter
+                : name -> matchesExtension(name, extensions);
+        return pickImageInternal(extensions, accept);
+    }
+
+    /**
+     * 选一张指定后缀的图片（如 {@code List.of("png")}）。返回选中的路径，取消或失败返回 null。
+     */
+    public static Path pickImage(List<String> extensions) {
+        List<String> normalized = normalizeExtensions(extensions);
+        return pickImageInternal(normalized, name -> matchesExtension(name, normalized));
+    }
+
+    private static Path pickImageInternal(List<String> extensions, Predicate<String> accept) {
+        if (!PICKING.compareAndSet(false, true)) {
+            return null;
+        }
+        try {
+            String title = tr("mcphone.picker.title");
+            String filterDesc = tr("mcphone.picker.filter.image");
+            Path initialDir = initialDirectory();
+
+            NativeResult nativeResult = pickWithNativeDialog(title, filterDesc, extensions, initialDir);
+            Path picked;
+            if (nativeResult.status == NativeStatus.SELECTED) {
+                picked = nativeResult.path;
+            } else if (nativeResult.status == NativeStatus.CANCELLED) {
+                return null;
+            } else {
+                picked = pickWithSwing(title, filterDesc, extensions, accept, initialDir);
+            }
+
+            if (picked == null || !Files.isRegularFile(picked)) {
+                return null;
+            }
+            Path fileName = picked.getFileName();
+            if (fileName == null || !accept.test(fileName.toString())) {
+                MCphone.LOGGER.warn("[MCphone] 所选文件格式不支持: {}", picked);
+                return null;
+            }
+
+            Path parent = picked.getParent();
+            if (parent != null && Files.isDirectory(parent)) {
+                lastDirectory = parent;
+            }
+            return picked;
+        } finally {
+            PICKING.set(false);
+        }
+    }
+
+    // ---- 原生系统文件选择器 ----
+
+    private enum NativeStatus { SELECTED, CANCELLED, UNAVAILABLE }
+
+    private record NativeResult(NativeStatus status, Path path) {
+        static NativeResult selected(Path path) { return new NativeResult(NativeStatus.SELECTED, path); }
+        static NativeResult cancelled() { return new NativeResult(NativeStatus.CANCELLED, null); }
+        static NativeResult unavailable() { return new NativeResult(NativeStatus.UNAVAILABLE, null); }
+    }
+
+    private static NativeResult pickWithNativeDialog(String title, String filterDesc,
+                                                     List<String> extensions, Path initialDir) {
+        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+        if (os.contains("win")) {
+            return pickWithWindowsExplorer(title, filterDesc, extensions, initialDir);
+        }
+        if (os.contains("mac")) {
+            return pickWithMacOsFinder(title, extensions, initialDir);
+        }
+        return pickWithLinuxDialog(title, filterDesc, extensions, initialDir);
+    }
+
+    private static NativeResult pickWithWindowsExplorer(String title, String filterDesc,
+                                                        List<String> extensions, Path initialDir) {
+        Path outFile = null;
+        try {
+            outFile = Files.createTempFile("mcphone-picker-", ".txt");
+            ProcessBuilder pb = new ProcessBuilder(
+                    windowsPowerShellExecutable(),
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-STA",
+                    "-WindowStyle", "Hidden",
+                    "-EncodedCommand", WINDOWS_PICKER_ENCODED
+            );
+            var env = pb.environment();
+            env.put(ENV_TITLE, title);
+            env.put(ENV_FILTER, buildWindowsFilter(filterDesc, extensions));
+            if (initialDir != null) {
+                env.put(ENV_DIR, initialDir.toAbsolutePath().normalize().toString());
+            }
+            env.put(ENV_OUT, outFile.toAbsolutePath().toString());
+            pb.redirectErrorStream(true);
+
+            Process process = pb.start();
+            String output = readAllText(process.getInputStream());
+            int exitCode = process.waitFor();
+            if (exitCode != 0) {
+                MCphone.LOGGER.warn("[MCphone] Windows 文件选择器退出码 {}: {}", exitCode, output.trim());
+                return NativeResult.unavailable();
+            }
+
+            String selected = Files.readString(outFile, StandardCharsets.UTF_8).trim();
+            if (selected.isEmpty()) {
+                return NativeResult.cancelled();
+            }
+            return NativeResult.selected(Path.of(selected));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return NativeResult.cancelled();
+        } catch (Exception e) {
+            MCphone.LOGGER.warn("[MCphone] 启动 Windows 资源管理器文件选择框失败，回退内置选择器: {}", e.getMessage());
+            return NativeResult.unavailable();
+        } finally {
+            if (outFile != null) {
+                try {
+                    Files.deleteIfExists(outFile);
+                } catch (IOException ignored) {
+                }
+            }
+        }
+    }
+
+    private static String windowsPowerShellExecutable() {
+        String systemRoot = System.getenv("SystemRoot");
+        if (systemRoot != null && !systemRoot.isEmpty()) {
+            Path candidate = Path.of(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+            if (Files.isRegularFile(candidate)) {
+                return candidate.toString();
+            }
+        }
+        return "powershell.exe";
+    }
+
+    private static NativeResult pickWithMacOsFinder(String title, List<String> extensions, Path initialDir) {
+        try {
+            StringBuilder script = new StringBuilder("POSIX path of (choose file");
+            script.append(" with prompt \"").append(escapeAppleScript(title)).append("\"");
+            if (!extensions.isEmpty()) {
+                script.append(" of type {");
+                for (int i = 0; i < extensions.size(); i++) {
+                    if (i > 0) script.append(", ");
+                    script.append("\"").append(escapeAppleScript(extensions.get(i))).append("\"");
+                }
+                script.append("}");
+            }
+            if (initialDir != null) {
+                script.append(" default location POSIX file \"")
+                        .append(escapeAppleScript(initialDir.toAbsolutePath().normalize().toString()))
+                        .append("\"");
+            }
+            script.append(")");
+
+            ProcessBuilder pb = new ProcessBuilder("osascript", "-e", script.toString());
+            pb.redirectErrorStream(true);
+            Process process = pb.start();
+            String output = readAllText(process.getInputStream()).trim();
+            int exitCode = process.waitFor();
+            if (exitCode == 0) {
+                return output.isEmpty() ? NativeResult.cancelled() : NativeResult.selected(Path.of(output));
+            }
+            if (output.contains("-128")) {
+                return NativeResult.cancelled();
+            }
+            MCphone.LOGGER.warn("[MCphone] macOS 文件选择器失败 ({}): {}", exitCode, output);
+            return NativeResult.unavailable();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return NativeResult.cancelled();
+        } catch (Exception e) {
+            MCphone.LOGGER.warn("[MCphone] 启动 macOS 文件选择器失败: {}", e.getMessage());
+            return NativeResult.unavailable();
+        }
+    }
+
+    private static NativeResult pickWithLinuxDialog(String title, String filterDesc,
+                                                    List<String> extensions, Path initialDir) {
+        NativeResult zenity = pickWithZenity(title, filterDesc, extensions, initialDir);
+        if (zenity.status != NativeStatus.UNAVAILABLE) return zenity;
+        return pickWithKdialog(title, filterDesc, extensions, initialDir);
+    }
+
+    private static NativeResult pickWithZenity(String title, String filterDesc,
+                                               List<String> extensions, Path initialDir) {
+        try {
+            List<String> cmd = new ArrayList<>();
+            cmd.add("zenity");
+            cmd.add("--file-selection");
+            cmd.add("--title=" + title);
+            if (initialDir != null) {
+                cmd.add("--filename=" + initialDir.toAbsolutePath().normalize() + File.separator);
+            }
+            if (!extensions.isEmpty()) {
+                StringBuilder filter = new StringBuilder(filterDesc).append(" |");
+                for (String ext : extensions) {
+                    filter.append(" *.").append(ext).append(" *.").append(ext.toUpperCase(Locale.ROOT));
+                }
+                cmd.add("--file-filter=" + filter);
+            }
+            ProcessBuilder pb = new ProcessBuilder(cmd);
+            Process process = pb.start();
+            String stdout = readAllText(process.getInputStream()).trim();
+            int exitCode = process.waitFor();
+            if (exitCode == 0) {
+                return stdout.isEmpty() ? NativeResult.cancelled() : NativeResult.selected(Path.of(stdout));
+            }
+            if (exitCode == 1) {
+                return NativeResult.cancelled();
+            }
+            return NativeResult.unavailable();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return NativeResult.cancelled();
+        } catch (IOException e) {
+            return NativeResult.unavailable();
+        }
+    }
+
+    private static NativeResult pickWithKdialog(String title, String filterDesc,
+                                                List<String> extensions, Path initialDir) {
+        try {
+            List<String> cmd = new ArrayList<>();
+            cmd.add("kdialog");
+            cmd.add("--title");
+            cmd.add(title);
+            cmd.add("--getopenfilename");
+            cmd.add(initialDir != null ? initialDir.toAbsolutePath().normalize().toString() : ".");
+            if (!extensions.isEmpty()) {
+                StringBuilder patterns = new StringBuilder();
+                for (int i = 0; i < extensions.size(); i++) {
+                    if (i > 0) patterns.append(' ');
+                    patterns.append("*.").append(extensions.get(i));
+                }
+                cmd.add(filterDesc + " (" + patterns + ")");
+            }
+            ProcessBuilder pb = new ProcessBuilder(cmd);
+            Process process = pb.start();
+            String stdout = readAllText(process.getInputStream()).trim();
+            int exitCode = process.waitFor();
+            if (exitCode == 0) {
+                return stdout.isEmpty() ? NativeResult.cancelled() : NativeResult.selected(Path.of(stdout));
+            }
+            if (exitCode == 1) {
+                return NativeResult.cancelled();
+            }
+            return NativeResult.unavailable();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return NativeResult.cancelled();
+        } catch (IOException e) {
+            return NativeResult.unavailable();
+        }
+    }
+
+    private static String escapeAppleScript(String value) {
+        return value.replace("\\", "\\\\").replace("\"", "\\\"");
+    }
+
+    private static String readAllText(InputStream in) throws IOException {
+        try (InputStream stream = in) {
+            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+            byte[] chunk = new byte[4096];
+            int n;
+            while ((n = stream.read(chunk)) >= 0) {
+                buffer.write(chunk, 0, n);
+            }
+            return buffer.toString(StandardCharsets.UTF_8);
+        }
+    }
+
+    // ---- Swing 回退实现（仅当原生选择器不可用时使用） ----
+
+    private static Path pickWithSwing(String title, String filterDesc, List<String> extensions,
+                                      Predicate<String> accept, Path initialDir) {
         // 第二道防线：启动器可能带 -Djava.awt.headless=true
         System.setProperty("java.awt.headless", "false");
 
@@ -81,7 +429,7 @@ public final class ImagePicker {
 
         SwingUtilities.invokeLater(() -> {
             try {
-                result.set(showChooser(nameFilter));
+                result.set(showSwingChooser(title, filterDesc, extensions, accept, initialDir));
             } catch (Throwable t) {
                 MCphone.LOGGER.warn("[MCphone] 文件选择器失败", t);
             } finally {
@@ -98,14 +446,14 @@ public final class ImagePicker {
         return result.get();
     }
 
-    private static Path showChooser(Predicate<String> nameFilter) {
+    private static Path showSwingChooser(String title, String filterDesc, List<String> extensions,
+                                         Predicate<String> accept, Path initialDir) {
         installLookAndFeel();
 
         JFileChooser chooser = new JFileChooser();
-        chooser.setDialogTitle(tr("mcphone.picker.title"));
+        chooser.setDialogTitle(title);
         chooser.setAcceptAllFileFilterUsed(false);
-
-        Predicate<String> accept = nameFilter != null ? nameFilter : ImagePicker::isImageName;
+        String label = formatFilterLabel(filterDesc, extensions);
         chooser.setFileFilter(new FileFilter() {
             @Override
             public boolean accept(File file) {
@@ -114,65 +462,113 @@ public final class ImagePicker {
 
             @Override
             public String getDescription() {
-                return tr("mcphone.picker.filter.image");
+                return label;
             }
         });
 
-        chooser.setCurrentDirectory(defaultDirectory());
-        // 详情视图更适合从一堆图里挑一张：文件名/日期/大小 三列与缩略图并排
+        if (initialDir != null) {
+            chooser.setCurrentDirectory(initialDir.toFile());
+        }
         switchToDetailsView(chooser);
-        // 每一行直接显示缩略图，不必点一下再看右边
         chooser.setFileView(new ThumbnailFileView(chooser));
-        // 右侧大图预览
         chooser.setAccessory(previewPane(chooser));
 
-        JFrame frame = new JFrame(tr("mcphone.picker.title"));
-        frame.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
-        frame.getContentPane().add(chooser, BorderLayout.CENTER);
-        frame.pack();
-        frame.setLocationRelativeTo(null);
-        frame.setVisible(true);
-        // always-on-top 只在窗口已经可见、可聚焦之后才可靠，抬到 Minecraft 全屏窗口之上
-        // 靠的正是后面这句 toFront
-        frame.setAlwaysOnTop(true);
-        frame.toFront();
+        // 仅将隐藏的无边框置顶窗口作为 showOpenDialog 的父窗体，不再把 chooser 先 add 进 frame，
+        // 避免原实现里“双窗口 + 组件重挂”导致的第二次打不开/卡死问题。
+        JFrame owner = new JFrame(title);
+        owner.setUndecorated(true);
+        owner.setType(Window.Type.UTILITY);
+        owner.setSize(0, 0);
+        owner.setLocationRelativeTo(null);
+        owner.setAlwaysOnTop(true);
+        owner.setVisible(true);
+        owner.toFront();
 
         Path result = null;
         try {
-            if (chooser.showOpenDialog(frame) == JFileChooser.APPROVE_OPTION) {
+            if (chooser.showOpenDialog(owner) == JFileChooser.APPROVE_OPTION) {
                 File file = chooser.getSelectedFile();
                 if (file != null && file.isFile()) {
                     result = file.toPath();
                 }
             }
         } finally {
-            frame.dispose();
+            owner.dispose();
         }
         return result;
     }
 
+    // ---- 格式筛选与辅助 ----
+
     /** 常见图片后缀。与 {@link ImageCodec} 能读的一致（webp 读不了，故意不收） */
     public static boolean isImageName(String name) {
-        if (name == null) return false;
+        return matchesExtension(name, DEFAULT_EXTENSIONS);
+    }
+
+    static List<String> resolveExtensions(Predicate<String> nameFilter) {
+        if (nameFilter == null) return DEFAULT_EXTENSIONS;
+        List<String> matched = new ArrayList<>();
+        for (String ext : DEFAULT_EXTENSIONS) {
+            if (nameFilter.test("sample." + ext)) {
+                matched.add(ext);
+            }
+        }
+        return matched.isEmpty() ? DEFAULT_EXTENSIONS : List.copyOf(matched);
+    }
+
+    static List<String> normalizeExtensions(List<String> raw) {
+        if (raw == null || raw.isEmpty()) return DEFAULT_EXTENSIONS;
+        Set<String> normalized = new LinkedHashSet<>();
+        for (String item : raw) {
+            if (item == null) continue;
+            String clean = item.trim().toLowerCase(Locale.ROOT);
+            while (clean.startsWith(".")) {
+                clean = clean.substring(1);
+            }
+            if (!clean.isEmpty() && clean.matches("[a-z0-9]+")) {
+                normalized.add(clean);
+            }
+        }
+        return normalized.isEmpty() ? DEFAULT_EXTENSIONS : List.copyOf(normalized);
+    }
+
+    static boolean matchesExtension(String name, List<String> extensions) {
+        if (name == null || extensions == null || extensions.isEmpty()) return false;
         String lower = name.toLowerCase(Locale.ROOT);
-        for (String ext : new String[]{".png", ".jpg", ".jpeg", ".gif", ".bmp"}) {
-            if (lower.endsWith(ext)) return true;
+        for (String ext : extensions) {
+            if (lower.endsWith("." + ext)) return true;
         }
         return false;
     }
 
-    /**
-     * FlatLaf 是进程级的：必须在任何 Swing 组件出现之前装好，装完也影响 JVM 其余部分。
-     * Minecraft 基本不用 Swing，所以代价可以忽略。装不上就退回系统外观，不报错。
-     */
+    /** 构造 Windows OpenFileDialog 的 Filter 字符串，例如 {@code 图片文件 (*.png)|*.png} */
+    static String buildWindowsFilter(String description, List<String> extensions) {
+        List<String> exts = normalizeExtensions(extensions);
+        String safeDesc = (description == null || description.isBlank() ? "Image files" : description)
+                .replace('|', ' ')
+                .trim();
+        StringBuilder patterns = new StringBuilder();
+        for (int i = 0; i < exts.size(); i++) {
+            if (i > 0) patterns.append(';');
+            patterns.append("*.").append(exts.get(i));
+        }
+        return safeDesc + " (" + patterns + ")|" + patterns;
+    }
+
+    private static String formatFilterLabel(String description, List<String> extensions) {
+        List<String> exts = normalizeExtensions(extensions);
+        StringBuilder patterns = new StringBuilder();
+        for (int i = 0; i < exts.size(); i++) {
+            if (i > 0) patterns.append(", ");
+            patterns.append("*.").append(exts.get(i));
+        }
+        return description + " (" + patterns + ")";
+    }
+
     private static void installLookAndFeel() {
         if (lookAndFeelInstalled) return;
         lookAndFeelInstalled = true;
 
-        // 【为什么是反射】：FlatLaf 只有 Fabric 这一支把它嵌进了 jar（见平台
-        // build.gradle 的 include）。写成 import 的话，shared/ 在另外两个平台上
-        // 就编不过 —— 而 shared/ 是三个目标各编一遍的。反射让"有就用、没有就
-        // 退回系统外观"，与 FTB Quests / NetMusic / IE 手册那几处同一个做法。
         try {
             Class<?> laf = Class.forName("com.formdev.flatlaf.FlatLightLaf");
             UIManager.setLookAndFeel((javax.swing.LookAndFeel) laf.getDeclaredConstructor().newInstance());
@@ -187,20 +583,22 @@ public final class ImagePicker {
         }
     }
 
-    /** 从玩家真正放图片的地方开始：Pictures / 图片 / 主目录 */
-    private static File defaultDirectory() {
+    /** 优先回到上次选图目录，否则从 Pictures / 图片 / 主目录开始 */
+    private static Path initialDirectory() {
+        Path remembered = lastDirectory;
+        if (remembered != null && Files.isDirectory(remembered)) {
+            return remembered;
+        }
         String home = System.getProperty("user.home");
-        File pictures = new File(home, "Pictures");
-        if (pictures.isDirectory()) return pictures;
-        File localized = new File(home, "图片");
-        if (localized.isDirectory()) return localized;
-        return new File(home);
+        if (home == null || home.isEmpty()) return null;
+        Path pictures = Path.of(home, "Pictures");
+        if (Files.isDirectory(pictures)) return pictures;
+        Path localized = Path.of(home, "图片");
+        if (Files.isDirectory(localized)) return localized;
+        Path homeDir = Path.of(home);
+        return Files.isDirectory(homeDir) ? homeDir : null;
     }
 
-    /**
-     * JFileChooser 没有公开的视图切换接口；FilePane 在 chooser 的 actionMap 上注册了
-     * 标准动作，弹窗之前调一次"详情视图"那个动作，效果等同玩家点了工具栏上的按钮。
-     */
     private static void switchToDetailsView(JFileChooser chooser) {
         Action details = chooser.getActionMap().get("viewTypeDetails");
         if (details != null) {
@@ -209,7 +607,7 @@ public final class ImagePicker {
         }
     }
 
-    //  右侧大图预览
+    //  右侧大图预览（Swing 回退用）
 
     private static JComponent previewPane(JFileChooser chooser) {
         JLabel preview = new JLabel(tr("mcphone.picker.preview.none"), SwingConstants.CENTER);
@@ -257,14 +655,8 @@ public final class ImagePicker {
         loader.start();
     }
 
-    //  缩略图
+    //  缩略图（Swing 回退用）
 
-    /**
-     * 把每张图的缩略图作为它的文件图标。
-     *
-     * 第一帧先返回 null（用 FlatLaf 自带的文件图标），后台线程解出 48px 缩略图后再重画——
-     * 解图绝不能发生在 EDT 上，否则目录一打开界面就卡住。
-     */
     private static final class ThumbnailFileView extends FileView {
         private static final int THUMB_SIZE = 48;
 

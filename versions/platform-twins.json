@@ -6,7 +6,7 @@
     "归零的那一对会单独报出来：逐字相同就该搬进 shared/，不该留在这儿。"
   ],
   "pairs": {
-    "com/november/mcphone/MCphone.java": 1008,
+    "com/november/mcphone/MCphone.java": 1017,
     "com/november/mcphone/MCphoneClient.java": 803,
     "com/november/mcphone/api/client/ui/PhoneMultiLineEditBox.java": 304,
     "com/november/mcphone/compat/CompatModule.java": 14,
@@ -21,7 +21,7 @@
     "com/november/mcphone/core/PhoneItem.java": 54,
     "com/november/mcphone/core/PhoneItemData.java": 31,
     "com/november/mcphone/core/PhoneLocation.java": 43,
-    "com/november/mcphone/core/PhonePlayerData.java": 1332,
+    "com/november/mcphone/core/PhonePlayerData.java": 1340,
     "com/november/mcphone/core/PhoneSavedData.java": 182,
     "com/november/mcphone/core/ServerConfig.java": 704,
     "com/november/mcphone/core/client/AppHotkeyHandler.java": 122,

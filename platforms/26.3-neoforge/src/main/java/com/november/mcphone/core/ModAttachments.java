@@ -50,6 +50,7 @@ public final class ModAttachments {
             "wallpaper_data",
             () -> AttachmentType.builder(() -> WallpaperData.DEFAULT)
                     .serialize(MapCodec.assumeMapUnsafe(WallpaperData.CODEC))
+                    .copyOnDeath()
                     .build()
     );
 

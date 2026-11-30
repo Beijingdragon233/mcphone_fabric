@@ -32,6 +32,7 @@ public final class ModAttachments {
             AttachmentRegistry.<WallpaperData>builder()
                     .initializer(() -> WallpaperData.DEFAULT)
                     .persistent(WallpaperData.CODEC)
+                    .copyOnDeath()
                     .buildAndRegister(id("wallpaper_data"));
 
     /** 聊天的已读进度。copyOnDeath：不然死一次所有会话都变未读 */

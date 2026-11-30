@@ -182,6 +182,7 @@ public final class PhonePlayerData implements INBTSerializable<CompoundTag> {
      * 旧存档里的 script_economy 那一格读的时候直接忽略 —— 它从来没有被写进过非空的值。
      */
     public void copyDeathPersistentFrom(PhonePlayerData other) {
+        this.wallpaper = other.wallpaper;
         this.notes = other.notes;
         this.chatRead = other.chatRead;
         this.disc = other.disc;

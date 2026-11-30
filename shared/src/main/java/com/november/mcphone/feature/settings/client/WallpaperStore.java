@@ -2,6 +2,7 @@ package com.november.mcphone.feature.settings.client;
 
 import com.november.mcphone.core.client.ClientPaths;
 import com.november.mcphone.core.PhonePaths;
+import com.november.mcphone.feature.settings.WallpaperData;
 import com.november.mcphone.platform.client.Textures;
 import com.mojang.blaze3d.platform.NativeImage;
 import net.minecraft.client.Minecraft;
@@ -17,7 +18,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -36,8 +36,14 @@ public final class WallpaperStore {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("mcphone/WallpaperStore");
 
+    /** 壁纸目录与服务端校验当前共同支持的后缀列表 */
+    public static final List<String> SUPPORTED_EXTENSIONS = List.of("png");
+
     /** 已加载的壁纸列表 */
     private static final List<WallpaperEntry> WALLPAPERS = new ArrayList<>();
+
+    /** 是否已至少在渲染线程完成过一次目录扫描（用于首帧查壁纸前的懒兜底） */
+    private static boolean scanned;
 
     /**
      * 贴图键的序号，只增不减。
@@ -143,6 +149,8 @@ public final class WallpaperStore {
             mc.execute(WallpaperStore::refresh);
             return;
         }
+        if (ClientPaths.gameDirectoryOrNull() == null) return;
+        scanned = true;
         Path dir = ClientPaths.resolve(PhonePaths.WALLPAPERS);
         if (!Files.isDirectory(dir)) {
             try {
@@ -279,25 +287,71 @@ public final class WallpaperStore {
      * 但壁纸目录的约定一直是 PNG（见类注释），混着放会让"为什么这张能认那张不能"变得难解释。
      */
     public static String importFile(Path source) {
-        if (source == null || !Files.isRegularFile(source)) return null;
+        return importFileTo(source, directory());
+    }
 
-        String name = source.getFileName().toString();
-        if (!name.toLowerCase(java.util.Locale.ROOT).endsWith(".png")) return null;
+    static String importFileTo(Path source, Path dir) {
+        if (source == null || dir == null || !Files.isRegularFile(source)) return null;
+
+        Path fileNamePath = source.getFileName();
+        if (fileNamePath == null) return null;
+        String rawName = fileNamePath.toString();
+        if (!rawName.toLowerCase(java.util.Locale.ROOT).endsWith(".png")) return null;
 
         try {
-            Path dir = directory();
-            Path target = dir.resolve(name);
-            for (int i = 2; Files.exists(target); i++) {
-                name = name.substring(0, name.length() - 4) + "-" + i + ".png";
-                target = dir.resolve(name);
+            Files.createDirectories(dir);
+            Path dirAbs = dir.toAbsolutePath().normalize();
+            Path sourceAbs = source.toAbsolutePath().normalize();
+
+            // 选中的文件本身已经在壁纸目录中：直接复用，不再复制出 foo-2.png 副本
+            if (dirAbs.equals(sourceAbs.getParent())) {
+                String existing = WallpaperData.sanitize(rawName);
+                if (!existing.isEmpty()) {
+                    return existing;
+                }
             }
-            Files.copy(source, target, StandardCopyOption.COPY_ATTRIBUTES);
+
+            String stem = sanitizeStem(rawName.substring(0, rawName.length() - 4));
+            String candidate = clampFileName(stem, "");
+            Path target = dirAbs.resolve(candidate);
+            for (int i = 2; Files.exists(target); i++) {
+                candidate = clampFileName(stem, "-" + i);
+                target = dirAbs.resolve(candidate);
+            }
+            if (WallpaperData.sanitize(candidate).isEmpty()) {
+                LOGGER.warn("导入壁纸文件名不合法: {}", rawName);
+                return null;
+            }
+            Files.copy(sourceAbs, target);
             LOGGER.info("已导入壁纸: {}", target);
             return target.getFileName().toString();
         } catch (IOException e) {
             LOGGER.warn("导入壁纸失败 {}: {}", source, e.getMessage());
             return null;
         }
+    }
+
+    private static String sanitizeStem(String rawStem) {
+        StringBuilder clean = new StringBuilder(rawStem.length());
+        for (int i = 0; i < rawStem.length(); i++) {
+            char c = rawStem.charAt(i);
+            if (c == '/' || c == '\\' || Character.isISOControl(c)
+                    || Character.getType(c) == Character.FORMAT
+                    || Character.getType(c) == Character.LINE_SEPARATOR
+                    || Character.getType(c) == Character.PARAGRAPH_SEPARATOR) {
+                continue;
+            }
+            clean.append(c);
+        }
+        String result = clean.toString().trim();
+        return result.isEmpty() || result.equals(".") || result.equals("..") ? "wallpaper" : result;
+    }
+
+    private static String clampFileName(String stem, String suffix) {
+        String ext = ".png";
+        int maxStem = Math.max(1, WallpaperData.MAX_FILE_NAME - suffix.length() - ext.length());
+        String trimmed = stem.length() > maxStem ? stem.substring(0, maxStem) : stem;
+        return trimmed + suffix + ext;
     }
 
     //  查询
@@ -309,6 +363,9 @@ public final class WallpaperStore {
 
     public static WallpaperEntry findEntry(String fileName) {
         if (fileName == null || fileName.isEmpty()) return null;
+        if (!scanned && ClientPaths.gameDirectoryOrNull() != null) {
+            refresh();
+        }
         return WALLPAPERS.stream()
                 .filter(w -> w.fileName().equals(fileName))
                 .findFirst()

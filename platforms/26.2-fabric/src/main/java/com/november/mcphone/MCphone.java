@@ -117,6 +117,7 @@ public class MCphone implements ModInitializer {
             // NeoForge 版登录时附件自动 sync；这里手工把终端卡槽的初值也推一次
             ServerPlayNetworking.send(handler.getPlayer(), new com.november.mcphone.core.net.SyncPhoneTerminalPacket(
                     handler.getPlayer().getAttachedOrCreate(com.november.mcphone.core.ModAttachments.PHONE_TERMINAL)));
+            com.november.mcphone.feature.settings.WallpaperSync.syncTo(handler.getPlayer());
         });
 
         // 兼容模块（能力型 + 缺陷型）统一装载。
