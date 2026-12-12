@@ -24,11 +24,13 @@ import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.Graphics2D;
+import java.awt.GraphicsEnvironment;
 import java.awt.RenderingHints;
 import java.awt.Window;
 import java.awt.event.ActionEvent;
 import java.awt.image.BufferedImage;
 import java.io.File;
+import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -105,7 +107,10 @@ public final class ImagePicker {
             String filterDesc = tr("mcphone.picker.filter.image");
             Path initialDir = initialDirectory();
 
-            Path picked = pickWithSwing(title, filterDesc, extensions, accept, initialDir);
+            AtomicReference<Path> nativePicked = new AtomicReference<>();
+            Path picked = pickWithNativeDialog(title, filterDesc, extensions, initialDir, nativePicked)
+                    ? nativePicked.get()
+                    : pickWithSwing(title, filterDesc, extensions, accept, initialDir);
             if (picked == null || !Files.isRegularFile(picked)) {
                 return null;
             }
@@ -125,12 +130,36 @@ public final class ImagePicker {
         }
     }
 
+    // ---- 26.3+ SDL3 原生文件对话框（免疫 java.awt.headless=true） ----
+
+    private static boolean pickWithNativeDialog(String title, String filterDesc,
+                                                List<String> extensions, Path initialDir,
+                                                AtomicReference<Path> out) {
+        try {
+            Class<?> nativeClass = Class.forName("com.november.mcphone.core.client.NativeFilePicker");
+            Method method = nativeClass.getMethod("pickFile",
+                    String.class, String.class, List.class, Path.class, AtomicReference.class);
+            Object result = method.invoke(null, title, filterDesc, extensions, initialDir, out);
+            return Boolean.TRUE.equals(result);
+        } catch (ClassNotFoundException ignored) {
+            // 26.2 及以下版本不挂 26.3+ 层，正常走 Swing 文件选择器。
+            return false;
+        } catch (Throwable t) {
+            MCphone.LOGGER.warn("[MCphone] 原生文件选择器调用失败，回退 Swing", t);
+            return false;
+        }
+    }
+
     // ---- Swing 文件选择器 ----
 
     private static Path pickWithSwing(String title, String filterDesc, List<String> extensions,
                                       Predicate<String> accept, Path initialDir) {
-        // 第二道防线：启动器可能带 -Djava.awt.headless=true
+        // 第二道防线：启动器或 Minecraft Main 可能带 -Djava.awt.headless=true
         System.setProperty("java.awt.headless", "false");
+        if (GraphicsEnvironment.isHeadless()) {
+            MCphone.LOGGER.warn("[MCphone] 当前 JVM 处于 AWT headless 模式，无法弹出 Swing 文件选择器；请使用右上角「打开文件夹」放入图片");
+            return null;
+        }
 
         if (SwingUtilities.isEventDispatchThread()) {
             try {

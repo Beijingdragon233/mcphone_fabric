@@ -34,6 +34,19 @@ import javax.imageio.ImageIO;
  */
 public final class WallpaperStore {
 
+    static {
+        // Minecraft Main.<clinit> 默认设置了 java.awt.headless=true，
+        // 在客户端加载早期、AWT 首次初始化之前将其改回 false，确保 26.2 及以下版本的 Swing 文件选择器可用。
+        // 仅在检测到桌面显示环境时重置，避免无头服务端或无 DISPLAY 的 CI 环境尝试连接 X11。
+        String os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
+        boolean hasDesktop = os.contains("win") || os.contains("mac")
+                || System.getenv("DISPLAY") != null
+                || System.getenv("WAYLAND_DISPLAY") != null;
+        if (hasDesktop) {
+            System.setProperty("java.awt.headless", "false");
+        }
+    }
+
     private static final Logger LOGGER = LoggerFactory.getLogger("mcphone/WallpaperStore");
 
     /** 壁纸目录与服务端校验当前共同支持的后缀列表 */
