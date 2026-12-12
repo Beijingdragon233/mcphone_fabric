@@ -255,6 +255,27 @@ configurations {
 }
 
 dependencies {
+    components {
+        // FML 引入的 org.lwjgl:lwjgl-bom:3.4.3 会对 org.lwjgl:* 施加 require(3.4.3) 约束，
+        // 在 Gradle 9 下与 minecraft-dependencies 的 strictly 3.4.3-mojang*（带后缀小于 3.4.3）冲突。
+        // 将该 BOM 约束转为 prefer：无显式版本时仍回落到 3.4.3，遇到 strictly 3.4.3-mojang* 时自动让步。
+        withModule('org.lwjgl:lwjgl-bom') {
+            allVariants {
+                withDependencyConstraints { constraints ->
+                    constraints.each { c ->
+                        if (c.group == 'org.lwjgl' && c.versionConstraint.requiredVersion) {
+                            def ver = c.versionConstraint.requiredVersion
+                            c.version {
+                                require('')
+                                prefer(ver)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // Optional integrations. Patchouli still has no 26.3 artifact; its 26.1
     // API build is a compile bridge only and is never added to localRuntime.
     compileOnly "maven.modrinth:patchouli:${patchouli_version}"
