@@ -273,7 +273,35 @@ jobs:
           fi
           echo "目标：$T（$PROJ，Java $ACTUAL_MAJOR）"
 
-          ( cd "$PROJ" && chmod +x ./gradlew && JAVA_HOME="$TARGET_JAVA_HOME" ./gradlew build )
+          # 多台 runner 并行冷启时偶发触发 Maven Central 429 限流或短暂网络抖动；
+          # 仅针对瞬时远端 HTTP/连接错误退避重试，编译与测试失败立即退出。
+          run_gradle() {
+            local attempt=1
+            local max_attempts=3
+            local log_file
+            log_file=$(mktemp)
+            while true; do
+              set +e
+              ( cd "$PROJ" && chmod +x ./gradlew && JAVA_HOME="$TARGET_JAVA_HOME" ./gradlew "$@" ) 2>&1 | tee "$log_file"
+              local rc=${PIPESTATUS[0]}
+              set -e
+              if [ "$rc" -eq 0 ]; then
+                rm -f "$log_file"
+                return 0
+              fi
+              if [ "$attempt" -lt "$max_attempts" ] && grep -qE 'Received status code (429|502|503|504)|Connection reset|Read timed out' "$log_file"; then
+                local wait_sec=$((attempt * 15))
+                echo "::warning::Gradle 遇到远端瞬时限流/网络抖动（第 ${attempt}/${max_attempts} 次），${wait_sec}s 后重试..."
+                sleep "$wait_sec"
+                attempt=$((attempt + 1))
+                continue
+              fi
+              rm -f "$log_file"
+              return "$rc"
+            done
+          }
+
+          run_gradle build
 
           # 声称支持某个加载器版本区间的下限，就得证明代码没用上更新的 API，否则
           # 低版本玩家会在运行时撞上 NoSuchMethodError 而不是一句加载失败提示。
@@ -285,7 +313,7 @@ jobs:
             | tr -d '[:space:]' || true)
           if [ -n "$MIN_NEO" ] && [ "$MIN_NEO" != "$CUR_NEO" ]; then
             echo "  下限重编：NeoForge $MIN_NEO（编译基线：$CUR_NEO）"
-            ( cd "$PROJ" && JAVA_HOME="$TARGET_JAVA_HOME" ./gradlew compileJava -Pneo_version="$MIN_NEO" )
+            run_gradle compileJava -Pneo_version="$MIN_NEO"
           elif [ -n "$MIN_NEO" ]; then
             echo "  跳过下限重编：neo_version_range 下限 ($MIN_NEO) 与当前 neo_version 一致"
           fi
