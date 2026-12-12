@@ -12,10 +12,16 @@ name: Release
 # 模组列表里显示的。
 #
 # 现在：平时提交一律不碰它，发版时在 Actions 页面手动触发这份 workflow，选一个
-# bump 类型，由 CI 算出新号、写进文件、构建、提交、打 tag、发布。仓库里那个值
-# 因此永远等于"最近一次发出去的版本"。
+# bump 类型，由 CI 算出新号、写进文件、并行构建全部目标、提交、打 tag、发布。
+# 仓库里那个值因此永远等于"最近一次发出去的版本"。
 #
 # 怎么选 bump 类型：三档各指什么写在 gradle.properties 的 mod_version 上方。
+#
+# 流水线结构：
+#   prepare  → 算新版本号、校验发版说明与目标矩阵（约 10 秒，有问题当场早退）
+#   build    → 按目标矩阵在多台 runner 上并行执行各目标构建与校验，各自上传独立 jar
+#   release  → 全部目标绿灯后，收齐产物、提交版本号与归档说明、打 tag、建 GitHub Release
+#   publish  → 按目标矩阵并行上传 Modrinth 与 CurseForge
 on:
   workflow_dispatch:
     inputs:
@@ -57,7 +63,7 @@ on:
           - curseforge
           - modrinth
       target_scope:
-        description: '发布目标范围：unofficial_only 只发上游官方不提供的版本（26.1.2-fabric / 26.2 / 26.3）；all 发全部 buildable 目标'
+        description: '发布目标范围：unofficial_only 只发上游官方不提供的版本（26.1.2-fabric / 26.2 / 26.3 / 26.4 等）；all 发全部 buildable 目标'
         required: true
         type: choice
         default: unofficial_only
@@ -70,32 +76,23 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  # ============================================================
+  #  1. 准备阶段：算版本号、校验说明文件、算出构建与发布矩阵
+  # ============================================================
+  prepare:
+    name: 准备版本号与目标矩阵
     runs-on: ubuntu-latest
-    # 给下面的 publish job 用：它按目标矩阵各发各的
     outputs:
-      matrix: ${{ steps.buildall.outputs.matrix }}
       version: ${{ steps.ver.outputs.new }}
       tag: ${{ steps.ver.outputs.tag }}
+      notes_file: ${{ steps.notes.outputs.file }}
+      matrix: ${{ steps.targets.outputs.matrix }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
           fetch-tags: true
-
-      - name: Setup JDK 21
-        uses: actions/setup-java@v6
-        with:
-          java-version: '21'
-          distribution: 'temurin'
-
-      # 【停在 v5，不要升 v6】。v6 把缓存那部分抽成了 gradle-actions-caching，
-      # 那是个不再开源的商业组件，启用缓存就等于接受 Gradle 自己那份
-      # Terms of Use（https://gradle.com/legal/terms-of-use/）。一个 MIT 的
-      # 模组仓库不该在顺手修个告警的时候，把自己绑上另一份条款。
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v5
 
       # ---------------- 版本号 ----------------
       - name: 算出新版本号
@@ -130,34 +127,15 @@ jobs:
           echo "new=$NEW" >> "$GITHUB_OUTPUT"
           echo "tag=v$NEW" >> "$GITHUB_OUTPUT"
 
-      - name: 写进 gradle.properties
-        env:
-          NEW: ${{ steps.ver.outputs.new }}
-        run: |
-          set -euo pipefail
-          # 只动 mod_version 那一行，别的属性一个字不碰
-          sed -i -E "s/^mod_version=.*/mod_version=${NEW}/" gradle.properties
-          grep -E '^mod_version=' gradle.properties
-
-      # ---------------- 发版说明 ----------------
+      # ---------------- 发版说明预检 ----------------
       #
-      # 必须在构建前归档：包内日志按文件名绑定版本，不能把 next 打进正式包。
       # 【一个小版本一份说明，不是一次发布一份】
-      #
       # 文件名按【基准号】走：1.10.2-beta.1、1.10.2-beta.2、1.10.2 这三次发布共用
-      # docs/release-notes/v1.10.2.md 同一份。预发布期间就往那一份里写，转正时它已经
-      # 是完整的了。
-      #
-      # 原先按完整版本号命名，于是同一条线被切成三份：v1.10.2-beta.1.md、
-      # v1.10.2-beta.2.md、v1.10.2.md，而最后那份是从新的 next.md 起的 ——
-      # beta 阶段写进去的东西在正式版的说明里【全部丢掉】，前两份成了孤儿。
+      # docs/release-notes/v1.10.2.md 同一份。
       #
       # 【next.md 只用一次】：切第一个预发布时它被改名成 v<基准号>.md，之后直接改那份。
-      # 两个都在会停下来，因为不知道该用哪个 —— 那种情况多半是有人在 next.md 里
-      # 又写了一遍已经写过的东西。
-      #
-      # 【正式版发出去之后那份就冻结了】，build.yml 的 guard-version 会拦住后续修改。
-      - name: 准备发版说明
+      # 两个都在会在构建前就停下来，避免浪费多台 runner 的构建时间。
+      - name: 校验发版说明
         id: notes
         env:
           NEW: ${{ steps.ver.outputs.new }}
@@ -176,91 +154,156 @@ jobs:
 
           if [ -f "$TARGET" ]; then
             echo "沿用 $TARGET（v${BASE} 这条线的说明，预发布与正式版共用一份）"
+            echo "file=$TARGET" >> "$GITHUB_OUTPUT"
           elif [ -f "$NEXT" ]; then
-            mkdir -p docs/release-notes
-            git mv "$NEXT" "$TARGET"
-            echo "next.md 改名为 $TARGET —— 之后 v${BASE} 的说明直接改这一份，别再新建 next.md"
+            echo "将在构建与提交阶段把 $NEXT 归档为 $TARGET"
+            echo "file=$TARGET" >> "$GITHUB_OUTPUT"
           else
             echo "::warning::没有 $NEXT，也没有 $TARGET。GitHub Release 会退回自动生成的提交列表，而那个玩家读不懂"
             echo "file=" >> "$GITHUB_OUTPUT"
-            exit 0
           fi
-          sed -i "1s/^# 下一版本$/# MCphone v${BASE}/" "$TARGET"
-          echo "file=$TARGET" >> "$GITHUB_OUTPUT"
 
-      # ---------------- 构建与校验 ----------------
-      #
-      # 遍历 versions/targets.json 里所有 buildable 的目标逐个构建，产物全进 dist/。
-      # 【一次发版就是所有目标各出一个 jar】—— 这正是这个仓库不按版本分分支的理由：
-      # 分支一多，老版本永远慢半拍，而"慢了"这件事要等有人去看才知道。
-      - name: Setup JDKs
+      # ---------------- 目标矩阵 ----------------
+      - name: 计算目标矩阵
+        id: targets
+        env:
+          TARGET_SCOPE: ${{ inputs.target_scope }}
+        run: |
+          set -euo pipefail
+          OFFICIAL_TARGETS='["1.20.1-forge","1.20.1-fabric","1.21.1-neoforge","1.21.1-fabric","1.21.11-neoforge","1.21.11-fabric","26.1.2-neoforge"]'
+          MATRIX=$(jq -c --arg scope "$TARGET_SCOPE" --argjson official "$OFFICIAL_TARGETS" '[
+            to_entries[]
+            | select((.value | type) == "object" and .value.buildable == true)
+            | select($scope == "all" or ((.key as $k | $official | index($k)) == null))
+            | {
+                target: .key,
+                project: .value.project,
+                loader: (.value.loader | ascii_downcase),
+                minecraft: .value.minecraft,
+                java: .value.java
+              }
+          ]' versions/targets.json)
+
+          COUNT=$(printf '%s' "$MATRIX" | jq 'length')
+          if [ "$COUNT" = "0" ]; then
+            echo "::error::versions/targets.json 里没有符合发布范围 ($TARGET_SCOPE) 的 buildable 目标，没东西可发。"
+            exit 1
+          fi
+
+          echo "发布目标范围：$TARGET_SCOPE（共 $COUNT 个目标，并行构建）"
+          printf '%s' "$MATRIX" | jq -r '.[] | "  - \(.target)  (\(.project), Java \(.java))"'
+          echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
+
+  # ============================================================
+  #  2. 并行构建与校验：一个目标一台 runner，互不争内存与缓存
+  # ============================================================
+  build:
+    name: 构建 ${{ matrix.t.target }}
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      # 一次看清所有目标各自的状态；只要任意一个目标失败，下游 release job 不会执行
+      fail-fast: false
+      matrix:
+        t: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Setup JDK ${{ matrix.t.java }}
         uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
-          java-version: |
-            17
-            21
-            25
+          java-version: ${{ matrix.t.java }}
 
-      - name: 逐个目标构建
-        id: buildall
+      # 【停在 v5，不要升 v6】。v6 把缓存那部分抽成了 gradle-actions-caching，
+      # 那是个不再开源的商业组件，启用缓存就等于接受 Gradle 自己那份
+      # Terms of Use（https://gradle.com/legal/terms-of-use/）。一个 MIT 的
+      # 模组仓库不该在顺手修个告警的时候，把自己绑上另一份条款。
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v5
+
+      - name: 写入版本号并归档发版说明
         env:
-          NEW: ${{ steps.ver.outputs.new }}
-          TARGET_SCOPE: ${{ inputs.target_scope }}
+          NEW: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          # 只动 mod_version 那一行，别的属性一个字不碰
+          sed -i -E "s/^mod_version=.*/mod_version=${NEW}/" gradle.properties
+          grep -E '^mod_version=' gradle.properties
+
+          # 必须在构建前归档：包内日志按文件名绑定版本，不能把 next 打进正式包。
+          BASE="${NEW%%-*}"
+          TARGET="docs/release-notes/v${BASE}.md"
+          NEXT=docs/release-notes/next.md
+          if [ -f "$NEXT" ] && [ ! -f "$TARGET" ]; then
+            mkdir -p docs/release-notes
+            mv "$NEXT" "$TARGET"
+          fi
+          if [ -f "$TARGET" ]; then
+            sed -i "1s/^# 下一版本$/# MCphone v${BASE}/" "$TARGET"
+          fi
+
+      - name: 构建 ${{ matrix.t.target }}
+        env:
+          NEW: ${{ needs.prepare.outputs.version }}
+          T: ${{ matrix.t.target }}
+          PROJ: ${{ matrix.t.project }}
+          JAVA: ${{ matrix.t.java }}
         run: |
           set -euo pipefail
           mkdir -p dist
 
-          OFFICIAL_TARGETS='["1.20.1-forge","1.20.1-fabric","1.21.1-neoforge","1.21.1-fabric","1.21.11-neoforge","1.21.11-fabric","26.1.2-neoforge"]'
-          TARGETS=$(jq -r --arg scope "$TARGET_SCOPE" --argjson official "$OFFICIAL_TARGETS" '
-            to_entries[]
-            | select((.value | type) == "object" and .value.buildable == true)
-            | select($scope == "all" or ((.key as $k | $official | index($k)) == null))
-            | .key
-          ' versions/targets.json)
-          if [ -z "$TARGETS" ]; then
-            echo "::error::versions/targets.json 里没有符合发布范围 ($TARGET_SCOPE) 的 buildable 目标，没东西可发。"
+          TARGET_JAVA_HOME="${JAVA_HOME:-}"
+          eval "SPECIFIC_JAVA_HOME=\${JAVA_HOME_${JAVA}_X64:-}"
+          if [ -n "$SPECIFIC_JAVA_HOME" ]; then
+            TARGET_JAVA_HOME="$SPECIFIC_JAVA_HOME"
+          fi
+          if [ -z "$TARGET_JAVA_HOME" ] || [ ! -x "$TARGET_JAVA_HOME/bin/java" ]; then
+            echo "::error::目标 $T 要 Java $JAVA，这台机器上没找到对应 JDK。"
             exit 1
           fi
-          echo "发布目标范围：$TARGET_SCOPE"
-          echo "本次构建并发布的目标："
-          printf '  - %s\n' $TARGETS
+          ACTUAL_MAJOR=$("$TARGET_JAVA_HOME/bin/java" -version 2>&1 | sed -nE 's/.*version "([0-9]+).*/\1/p' | head -1)
+          if [ "$ACTUAL_MAJOR" != "$JAVA" ]; then
+            echo "::error::目标 $T 需要 Java $JAVA，实际拿到 Java ${ACTUAL_MAJOR:-unknown}（$TARGET_JAVA_HOME）。"
+            exit 1
+          fi
+          echo "目标：$T（$PROJ，Java $ACTUAL_MAJOR）"
 
-          for T in $TARGETS; do
-            PROJ=$(jq -r --arg t "$T" '.[$t].project' versions/targets.json)
-            JAVA=$(jq -r --arg t "$T" '.[$t].java'    versions/targets.json)
-            eval "TARGET_JAVA_HOME=\${JAVA_HOME_${JAVA}_X64:-}"
-            if [ -z "$TARGET_JAVA_HOME" ]; then
-              echo "::error::目标 $T 要 Java $JAVA，这台机器上没装。把它加进上面的 java-version。"
-              exit 1
-            fi
+          ( cd "$PROJ" && chmod +x ./gradlew && JAVA_HOME="$TARGET_JAVA_HOME" ./gradlew build )
 
-            echo "::group::$T  （$PROJ，Java $JAVA）"
-            ( cd "$PROJ" && chmod +x ./gradlew && JAVA_HOME="$TARGET_JAVA_HOME" ./gradlew build )
+          # 声称支持某个加载器版本区间的下限，就得证明代码没用上更新的 API，否则
+          # 低版本玩家会在运行时撞上 NoSuchMethodError 而不是一句加载失败提示。
+          # 仅当下限严格低于当前 neo_version 时才需要重编；两者一致时跳过，避免重复配置编译。
+          CUR_NEO=$(grep -E '^neo_version=' "$PROJ/gradle.properties" 2>/dev/null \
+            | cut -d= -f2- | tr -d '[:space:]' || true)
+          MIN_NEO=$(grep -E '^neo_version_range=' "$PROJ/gradle.properties" 2>/dev/null \
+            | sed -E 's/^neo_version_range=\[?([0-9]+(\.[0-9]+){2,3}(-[0-9A-Za-z.-]+)?).*/\1/' \
+            | tr -d '[:space:]' || true)
+          if [ -n "$MIN_NEO" ] && [ "$MIN_NEO" != "$CUR_NEO" ]; then
+            echo "  下限重编：NeoForge $MIN_NEO（编译基线：$CUR_NEO）"
+            ( cd "$PROJ" && JAVA_HOME="$TARGET_JAVA_HOME" ./gradlew compileJava -Pneo_version="$MIN_NEO" )
+          elif [ -n "$MIN_NEO" ]; then
+            echo "  跳过下限重编：neo_version_range 下限 ($MIN_NEO) 与当前 neo_version 一致"
+          fi
 
-            # 声称支持某个加载器版本区间的下限，就得证明代码没用上更新的 API，否则
-            # 低版本玩家会在运行时撞上 NoSuchMethodError 而不是一句加载失败提示。
-            # 只有声明了区间下限的目标才做这一步 —— 别的加载器没有这个属性。
-            MIN_NEO=$(grep -E '^neo_version_range=' "$PROJ/gradle.properties" 2>/dev/null \
-              | sed -E 's/^neo_version_range=\[?([0-9]+(\.[0-9]+){2,3}(-[0-9A-Za-z.-]+)?).*/\1/' || true)
-            if [ -n "$MIN_NEO" ]; then
-              echo "  下限重编：NeoForge $MIN_NEO"
-              ( cd "$PROJ" && JAVA_HOME="$TARGET_JAVA_HOME" ./gradlew compileJava -Pneo_version="$MIN_NEO" )
-            fi
+          # 【按确切文件名取，不要 find | head -1】。挑错就是把一个旧版本挂上
+          # Release，玩家会真的下载。mod_version 是这次构建的唯一真值。
+          JAR="$PROJ/build/libs/mcphone-${NEW}.jar"
+          if [ ! -f "$JAR" ]; then
+            echo "::error::没找到 $JAR。$PROJ/build/libs 下现有："
+            ls -la "$PROJ/build/libs" || true
+            exit 1
+          fi
+          # 各目标的 jar 在自己工程里同名，收进 dist 必须带目标名，
+          # 否则后一个静默覆盖前一个
+          cp "$JAR" "dist/mcphone-${NEW}-${T}.jar"
 
-            # 【按确切文件名取，不要 find | head -1】。挑错就是把一个旧版本挂上
-            # Release，玩家会真的下载。mod_version 是这次构建的唯一真值。
-            JAR="$PROJ/build/libs/mcphone-${NEW}.jar"
-            if [ ! -f "$JAR" ]; then
-              echo "::error::没找到 $JAR。$PROJ/build/libs 下现有："
-              ls -la "$PROJ/build/libs" || true
-              exit 1
-            fi
-            # 各目标的 jar 在自己工程里同名，收进 dist 必须带目标名，
-            # 否则后一个静默覆盖前一个
-            cp "$JAR" "dist/mcphone-${NEW}-${T}.jar"
-            # 检查实际待发布的包，避免源说明已归档但包内仍只有 next。
-            python3 - "$JAR" "$NEW" <<'PY'
+          # 检查实际待发布的包，避免源说明已归档但包内仍只有 next。
+          python3 - "$JAR" "$NEW" <<'PY'
           import json, sys, zipfile
           expected = sys.argv[2].split('-', 1)[0]
           with zipfile.ZipFile(sys.argv[1]) as jar:
@@ -270,24 +313,72 @@ jobs:
               sys.exit('正式包缺少当前版本的双语更新日志：' + expected)
           print('包内更新日志版本确认：' + expected)
           PY
-            echo "::endgroup::"
-          done
 
-          echo "── 产物 ──"
+          ls -lh "dist/mcphone-${NEW}-${T}.jar"
+
+      - name: Upload target artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: mcphone-jar-${{ matrix.t.target }}
+          path: dist/mcphone-${{ needs.prepare.outputs.version }}-${{ matrix.t.target }}.jar
+          retention-days: 7
+
+  # ============================================================
+  #  3. 收口阶段：收齐全部产物、提交版本号并打 tag、建 GitHub Release
+  # ============================================================
+  release:
+    name: 提交版本号并创建 Release
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: 下载全部目标产物
+        uses: actions/download-artifact@v7
+        with:
+          pattern: mcphone-jar-*
+          path: dist
+          merge-multiple: true
+
+      - name: 校验全部目标产物齐全
+        env:
+          NEW: ${{ needs.prepare.outputs.version }}
+          MATRIX: ${{ needs.prepare.outputs.matrix }}
+        run: |
+          set -euo pipefail
+          for T in $(printf '%s' "$MATRIX" | jq -r '.[].target'); do
+            JAR="dist/mcphone-${NEW}-${T}.jar"
+            if [ ! -f "$JAR" ]; then
+              echo "::error::缺少目标产物 $JAR。dist/ 下现有："
+              ls -la dist || true
+              exit 1
+            fi
+          done
+          echo "── 产物齐全 ──"
           ls -lh dist/
 
-          # 发到 Modrinth / CurseForge 的那两步是 YAML 的 with:，跑不了 shell，
-          # 而每个目标的 loaders 与 game-versions 都不一样。所以把矩阵在这儿算好，
-          # 交给下面那个 publish job 按目标各发各的。
-          MATRIX=$(jq -c --arg scope "$TARGET_SCOPE" --argjson official "$OFFICIAL_TARGETS" '[
-            to_entries[]
-            | select((.value | type) == "object" and .value.buildable == true)
-            | select($scope == "all" or ((.key as $k | $official | index($k)) == null))
-            | {target: .key, loader: (.value.loader | ascii_downcase),
-               minecraft: .value.minecraft, java: .value.java}
-          ]' versions/targets.json)
-          echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
-          echo "矩阵：$MATRIX"
+      - name: 写入版本号并归档发版说明
+        env:
+          NEW: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          sed -i -E "s/^mod_version=.*/mod_version=${NEW}/" gradle.properties
+          grep -E '^mod_version=' gradle.properties
+
+          BASE="${NEW%%-*}"
+          TARGET="docs/release-notes/v${BASE}.md"
+          NEXT=docs/release-notes/next.md
+          if [ -f "$NEXT" ] && [ ! -f "$TARGET" ]; then
+            mkdir -p docs/release-notes
+            git mv "$NEXT" "$TARGET"
+          fi
+          if [ -f "$TARGET" ]; then
+            sed -i "1s/^# 下一版本$/# MCphone v${BASE}/" "$TARGET"
+          fi
 
       # ---------------- 提交、打 tag、推送 ----------------
       #
@@ -296,8 +387,8 @@ jobs:
       - name: 提交版本号并打 tag
         if: ${{ inputs.dry_run != true }}
         env:
-          NEW: ${{ steps.ver.outputs.new }}
-          TAG: ${{ steps.ver.outputs.tag }}
+          NEW: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
@@ -316,8 +407,8 @@ jobs:
         if: ${{ inputs.dry_run != true }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.ver.outputs.tag }}
-          NOTES_FILE: ${{ steps.notes.outputs.file }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          NOTES_FILE: ${{ needs.prepare.outputs.notes_file }}
           RELEASE_TYPE: ${{ inputs.release_type }}
         run: |
           set -euo pipefail
@@ -339,36 +430,28 @@ jobs:
       - name: 试跑：只报告，不发布
         if: ${{ inputs.dry_run == true }}
         env:
-          NEW: ${{ steps.ver.outputs.new }}
-          NOTES_FILE: ${{ steps.notes.outputs.file }}
+          NEW: ${{ needs.prepare.outputs.version }}
+          NOTES_FILE: ${{ needs.prepare.outputs.notes_file }}
         run: |
           echo "试跑：本来会发 v${NEW}，一个 Release 挂下面这些 jar"
           ls -lh dist/
           echo "  说明   ${NOTES_FILE:-（没有，会退回自动生成）}"
           echo "没有提交、没有打 tag、没有发布。"
 
-      # 产物留一份给 publish job 取用
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: mcphone-jars
-          path: dist/*.jar
-          retention-days: 7
-
       - name: 汇总
         env:
-          NEW: ${{ steps.ver.outputs.new }}
+          NEW: ${{ needs.prepare.outputs.version }}
         run: |
           echo "v${NEW} 的全部产物："
           ls -1 dist/
 
   # ============================================================
-  #  发布到 Modrinth 与 CurseForge
+  #  4. 发布到 Modrinth 与 CurseForge
   # ============================================================
   #
-  # 【单独一个 job，按目标跑矩阵】。上面那个 job 已经把所有 jar 建好了，但发到这两个
-  # 平台的动作是 YAML 的 uses:，跑不了 shell 循环，而每个目标的 loaders 与
-  # game-versions 都不一样 —— 只能一个目标一次调用。矩阵由上面那步算出来。
+  # 【单独一个 job，按目标跑矩阵】。上面已经把所有 jar 建好并创建了 GitHub Release，
+  # 发到这两个平台的动作是 YAML 的 uses:，跑不了 shell 循环，而每个目标的 loaders 与
+  # game-versions 都不一样 —— 只能一个目标一次调用。矩阵由 prepare 算好。
   #
   # 用 Kira-NT/mc-publish。作者改过名，网上大量教程写的还是 Kir-Antipov/mc-publish
   # —— 那个地址目前靠 GitHub 的仓库重定向还能用，但重定向会在原名被别人注册时失效，
@@ -381,24 +464,24 @@ jobs:
   #     Secrets 页：  MODRINTH_TOKEN、CURSEFORGE_TOKEN（令牌，绝不能进仓库）
   publish:
     name: 发布 ${{ matrix.t.target }}
-    needs: release
+    needs: [prepare, release]
     if: ${{ inputs.dry_run != true }}
     runs-on: ubuntu-latest
     strategy:
       # 一个平台发失败不该连累另一个 —— 它们各发各的
       fail-fast: false
       matrix:
-        t: ${{ fromJSON(needs.release.outputs.matrix) }}
+        t: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
-          ref: ${{ needs.release.outputs.tag }}
+          ref: ${{ needs.prepare.outputs.tag }}
 
       - name: 取回产物
         uses: actions/download-artifact@v7
         with:
-          name: mcphone-jars
+          name: mcphone-jar-${{ matrix.t.target }}
           path: dist
 
       - name: Check publishing credentials
@@ -430,8 +513,8 @@ jobs:
       - name: 这个目标的 jar 与更新日志
         id: files
         env:
-          NEW: ${{ needs.release.outputs.version }}
-          TAG: ${{ needs.release.outputs.tag }}
+          NEW: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
           T: ${{ matrix.t.target }}
         run: |
           set -euo pipefail
@@ -464,8 +547,8 @@ jobs:
           # 【按确切文件名传，不用通配】——挑错就是把别的目标的包发到这个平台条目下，
           # 而那边不像 GitHub，删了重发会留下痕迹、玩家可能已经下过。
           files: ${{ steps.files.outputs.jar }}
-          name: MCphone ${{ needs.release.outputs.tag }} (${{ matrix.t.target }})
-          version: ${{ needs.release.outputs.version }}+${{ matrix.t.target }}
+          name: MCphone ${{ needs.prepare.outputs.tag }} (${{ matrix.t.target }})
+          version: ${{ needs.prepare.outputs.version }}+${{ matrix.t.target }}
           version-type: ${{ inputs.release_type }}
           changelog-file: ${{ steps.files.outputs.changelog }}
           loaders: ${{ matrix.t.loader }}
@@ -481,8 +564,8 @@ jobs:
           curseforge-id: ${{ vars.CURSEFORGE_ID }}
           curseforge-token: ${{ secrets.CURSEFORGE_TOKEN }}
           files: ${{ steps.files.outputs.jar }}
-          name: MCphone ${{ needs.release.outputs.tag }} (${{ matrix.t.target }})
-          version: ${{ needs.release.outputs.version }}+${{ matrix.t.target }}
+          name: MCphone ${{ needs.prepare.outputs.tag }} (${{ matrix.t.target }})
+          version: ${{ needs.prepare.outputs.version }}+${{ matrix.t.target }}
           version-type: ${{ inputs.release_type }}
           changelog-file: ${{ steps.files.outputs.changelog }}
           loaders: ${{ matrix.t.loader }}
