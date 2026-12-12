@@ -223,8 +223,55 @@ jobs:
       # 那是个不再开源的商业组件，启用缓存就等于接受 Gradle 自己那份
       # Terms of Use（https://gradle.com/legal/terms-of-use/）。一个 MIT 的
       # 模组仓库不该在顺手修个告警的时候，把自己绑上另一份条款。
+      # 显式设 cache-read-only: false：本仓默认分支是 main，发版常在 port/* 分支进行，
+      # 默认行为会在非默认分支上把缓存设成只读导致每次冷启。
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: false
+
+      - name: 配置 CI Maven Central 镜像（规避并行 429 限流）
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/ci-maven-mirror.gradle" <<'GRADLE'
+          beforeSettings { settings ->
+              settings.pluginManagement {
+                  repositories {
+                      maven {
+                          name = 'GoogleMavenCentralMirror'
+                          url = uri('https://maven-central.storage-download.googleapis.com/maven2')
+                          content {
+                              excludeGroup 'maven.modrinth'
+                              excludeGroup 'fr.delthas'
+                          }
+                      }
+                  }
+              }
+          }
+          beforeProject { project ->
+              project.buildscript.repositories {
+                  maven {
+                      name = 'GoogleMavenCentralMirror'
+                      url = uri('https://maven-central.storage-download.googleapis.com/maven2')
+                      content {
+                          excludeGroup 'maven.modrinth'
+                          excludeGroup 'fr.delthas'
+                      }
+                  }
+              }
+              project.repositories {
+                  maven {
+                      name = 'GoogleMavenCentralMirror'
+                      url = uri('https://maven-central.storage-download.googleapis.com/maven2')
+                      content {
+                          excludeGroup 'maven.modrinth'
+                          excludeGroup 'fr.delthas'
+                      }
+                  }
+              }
+          }
+          GRADLE
 
       - name: 写入版本号并归档发版说明
         env:
