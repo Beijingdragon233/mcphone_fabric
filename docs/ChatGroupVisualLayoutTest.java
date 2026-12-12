@@ -35,7 +35,7 @@ public final class ChatGroupVisualLayoutTest {
         }
         @Override public List<FormattedCharSequence> split(FormattedText text, int width) {
             return splitter.splitLines(text, width, Style.EMPTY).stream()
-                    .map(line -> FormattedCharSequence.forward(line.getString(), Style.EMPTY)).toList();
+                    .map(line -> FormattedCharSequence.forward(plainText(line), Style.EMPTY)).toList();
         }
     }
     private static ChatMessagePane pane(Font font, List<ChatMessage> source, boolean group) throws Exception {

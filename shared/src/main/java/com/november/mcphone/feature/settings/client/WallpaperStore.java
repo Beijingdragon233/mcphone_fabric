@@ -241,8 +241,7 @@ public final class WallpaperStore {
             String texKey = "wp_" + (textureSeq++) + "_"
                     + displayName.toLowerCase().replaceAll("[^a-z0-9_]", "_");
             ResourceLocation texLoc = ResourceLocation.fromNamespaceAndPath("mcphone", texKey);
-            var dynTex = Textures.dynamicTexture(() -> texKey, nativeImage);
-            Minecraft.getInstance().getTextureManager().register(texLoc, dynTex);
+            Textures.registerDynamic(texLoc, () -> texKey, nativeImage);
 
             WALLPAPERS.add(new WallpaperEntry(fileName, displayName, texLoc, imgW, imgH, createPreview(awtImage)));
             LOGGER.debug("已加载壁纸: {} ({}×{})", fileName, imgW, imgH);
@@ -253,8 +252,7 @@ public final class WallpaperStore {
     }
 
     private static void release(WallpaperEntry entry) {
-        var textures = Minecraft.getInstance().getTextureManager();
-        textures.release(entry.texture());
+        Textures.releaseDynamic(entry.texture());
     }
 
     private static BufferedImage createPreview(BufferedImage original) {

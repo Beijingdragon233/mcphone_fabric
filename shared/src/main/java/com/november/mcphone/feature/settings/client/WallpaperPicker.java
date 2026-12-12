@@ -12,7 +12,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.util.Mth;
+import com.november.mcphone.core.Clamp;
 
 import java.util.List;
 
@@ -191,7 +191,7 @@ public final class WallpaperPicker {
         final int totalRows = (wallpapers.size() + cols - 1) / cols;
         // 删掉几张图之后行数会变少，不夹一下就会停在空白处
         maxScrollRow = Math.max(0, totalRows - visibleRows);
-        scrollRow = Mth.clamp(scrollRow, 0, maxScrollRow);
+        scrollRow = Clamp.clamp(scrollRow, 0, maxScrollRow);
 
         int x = contentX;
         int y = contentY;

@@ -16,7 +16,7 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.network.chat.Component;
-import net.minecraft.util.Mth;
+import com.november.mcphone.core.Clamp;
 
 import java.util.function.Consumer;
 
@@ -121,7 +121,7 @@ final class ChatComposer {
         boolean inInput = inputBounds.contains(mx, my);
         setFocused(inInput);
         if (inInput) EditBoxes.click(box, (mx - inputOriginX) / ChatLayout.TEXT_SCALE,
-                Mth.clamp((my - inputOriginY) / ChatLayout.TEXT_SCALE, 0, box.getHeight() - 1), button);
+                Clamp.clamp((my - inputOriginY) / ChatLayout.TEXT_SCALE, 0, box.getHeight() - 1), button);
     }
 
     void blur() { setFocused(false); }

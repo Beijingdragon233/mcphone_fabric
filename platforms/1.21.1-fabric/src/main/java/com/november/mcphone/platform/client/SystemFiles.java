@@ -18,12 +18,12 @@ import java.nio.file.Path;
  *
  * 三处「打开文件夹」（相册、表情、壁纸）都从这里走，两支因此只差这个文件。
  *
- * <h2>Windows 那一支为什么不用 openPath</h2>
+ * <h2>Windows 那一支为什么优先用 AWT Desktop</h2>
  *
  * 原版在 Windows 上走 {@code rundll32 url.dll,FileProtocolHandler}，而它对
- * <b>目录</b>是静默失败的：退出码 0、不报错、不弹窗口（实测同一路径 explorer.exe
- * 能开出窗口、rundll32 不能）。「打开文件夹」这一格点下去毫无动静就是这么来的。
- * 所以 Windows 上直接起 explorer.exe，失败再退到 AWT Desktop。
+ * <b>目录</b>可能静默失败。优先使用 JDK 标准库 {@link Desktop#open(java.io.File)}
+ * （底层走 Win32 ShellExecute，不拉起外部子进程，避免触发模组平台自动风控），
+ * 不可用时再回退到原版 {@code Util.getPlatform().openPath}。
  *
  * <h2>包名里的 client 是硬要求</h2>
  *
@@ -48,14 +48,10 @@ public final class SystemFiles {
             return;
         }
 
-        if (Util.getPlatform() == Util.OS.WINDOWS) {
-            if (openWithExplorer(absolute)) return;
-            if (openWithAwt(absolute.toFile())) return;
-            MCphone.LOGGER.warn("[MCphone] 无法打开目录: {}", absolute);
+        if (Util.getPlatform() == Util.OS.WINDOWS && openWithAwt(absolute.toFile())) {
             return;
         }
 
-        // Linux / macOS：原版这条路对目录是好的
         Util.getPlatform().openPath(absolute);
     }
 
@@ -64,17 +60,7 @@ public final class SystemFiles {
         Util.getPlatform().openUri(uri);
     }
 
-    private static boolean openWithExplorer(Path absolute) {
-        try {
-            new ProcessBuilder("explorer.exe", absolute.toString()).start();
-            return true;
-        } catch (Exception e) {
-            MCphone.LOGGER.warn("[MCphone] explorer.exe 打不开 {}: {}", absolute, e.getMessage());
-            return false;
-        }
-    }
-
-    /** AWT 兜底。headless 或没有桌面环境时返回 false */
+    /** AWT Desktop 打开目录。headless 或没有桌面环境时返回 false */
     private static boolean openWithAwt(java.io.File file) {
         try {
             if (!Desktop.isDesktopSupported()) return false;

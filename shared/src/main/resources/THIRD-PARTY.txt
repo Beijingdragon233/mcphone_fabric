@@ -45,9 +45,10 @@ FlatLaf
 Used for the look and feel of the file chooser (Wallpaper -> Pick image).
 Without it the dialog still works, it just falls back to Swing's Metal look.
 
-坐标     com.formdev:flatlaf:3.7.2
+坐标     com.formdev:flatlaf:3.7.2:no-natives
 主页     https://github.com/JFormDesigner/FlatLaf
-位置     META-INF/jars/flatlaf-3.7.2.jar（只有 Fabric 目标打包它；
+位置     META-INF/jars/flatlaf-3.7.2-no-natives.jar（只有 Fabric 目标打包它，
+         使用 no-natives 变体以避免随包携带原生动态库；
          另外两个目标的选择器用系统外观，见下方说明）
 
 Apache License, Version 2.0

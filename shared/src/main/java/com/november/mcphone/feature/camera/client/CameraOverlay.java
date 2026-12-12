@@ -5,7 +5,7 @@ import com.november.mcphone.core.client.PhoneTheme;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
-import net.minecraft.util.Mth;
+import com.november.mcphone.core.Clamp;
 
 /**
  * 相机取景框覆盖层。全部 g.fill() 代码绘制、尺寸相对屏幕算，任意分辨率与宽高比下观感一致。
@@ -85,7 +85,7 @@ public final class CameraOverlay {
         float alpha = elapsed <= HINT_HOLD_MS
                 ? 1.0f
                 : 1.0f - (float) (elapsed - HINT_HOLD_MS) / HINT_FADE_MS;
-        alpha = Mth.clamp(alpha, 0f, 1f);
+        alpha = Clamp.clamp(alpha, 0f, 1f);
         if (alpha <= 0.01f) return;
 
         // 按键名取自玩家的实际绑定，改键后提示自动跟着变

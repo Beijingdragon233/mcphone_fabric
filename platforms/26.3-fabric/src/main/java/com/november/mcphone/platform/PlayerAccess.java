@@ -64,4 +64,16 @@ public final class PlayerAccess {
     public static void drop(Player player, ItemStack stack, boolean dropAround) {
         player.drop(stack, dropAround, Prediction.SERVER_ONLY);
     }
+
+    public static java.util.function.Predicate<CommandSourceStack> adminRequirement() {
+        return PlayerAccess::admin;
+    }
+
+    public static com.mojang.brigadier.arguments.ArgumentType<String> wordArgument() {
+        return com.mojang.brigadier.arguments.StringArgumentType.word();
+    }
+
+    public static com.mojang.brigadier.arguments.ArgumentType<String> stringArgument() {
+        return com.mojang.brigadier.arguments.StringArgumentType.string();
+    }
 }

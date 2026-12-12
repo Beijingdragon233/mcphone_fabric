@@ -25,7 +25,7 @@ public final class ChatReplyLayoutTest {
         @Override public StringSplitter getSplitter() { return new StringSplitter((cp, style) -> 6); }
         @Override public List<FormattedCharSequence> split(FormattedText text, int width) {
             return getSplitter().splitLines(text, width, Style.EMPTY).stream()
-                    .map(line -> FormattedCharSequence.forward(line.getString(), Style.EMPTY)).toList();
+                    .map(line -> FormattedCharSequence.forward(plainText(line), Style.EMPTY)).toList();
         }
 
     }

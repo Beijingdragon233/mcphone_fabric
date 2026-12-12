@@ -1,6 +1,6 @@
 package com.november.mcphone.core.client;
 
-import net.minecraft.util.Mth;
+import com.november.mcphone.core.Clamp;
 
 /**
  * 手机界面开多大 —— 玩家自己定的那个倍数。
@@ -161,7 +161,7 @@ public final class PhoneScale {
     }
 
     public static int clamp(int value) {
-        return Mth.clamp(value, MIN_PERCENT, MAX_PERCENT);
+        return Clamp.clamp(value, MIN_PERCENT, MAX_PERCENT);
     }
 
     /**

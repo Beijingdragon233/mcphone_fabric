@@ -1,6 +1,6 @@
 package com.november.mcphone.core.client;
 
-import net.minecraft.util.Mth;
+import com.november.mcphone.core.Clamp;
 
 /**
  * 手机挂在 HUD 上的什么地方、多大。
@@ -190,11 +190,11 @@ public final class PhoneHudPlacement {
     }
 
     public static int clampPercent(int value) {
-        return Mth.clamp(value, MIN_PERCENT, MAX_PERCENT);
+        return Clamp.clamp(value, MIN_PERCENT, MAX_PERCENT);
     }
 
     public static int clampOffset(int value) {
-        return Mth.clamp(value, -MAX_OFFSET, MAX_OFFSET);
+        return Clamp.clamp(value, -MAX_OFFSET, MAX_OFFSET);
     }
 
     //  解算
@@ -276,8 +276,8 @@ public final class PhoneHudPlacement {
         int w = width(metrics, windowWidth, windowHeight);
         int h = height(metrics, windowWidth, windowHeight);
         return derive(metrics,
-                Mth.clamp(x, 0, Math.max(0, windowWidth - w)),
-                Mth.clamp(y, 0, Math.max(0, windowHeight - h)),
+                Clamp.clamp(x, 0, Math.max(0, windowWidth - w)),
+                Clamp.clamp(y, 0, Math.max(0, windowHeight - h)),
                 windowWidth, windowHeight);
     }
 

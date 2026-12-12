@@ -41,7 +41,7 @@ public final class ScriptAdminCommand {
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("mcphone")
                 .then(Commands.literal("script")
-                        .requires(src -> com.november.mcphone.platform.PlayerAccess.admin(src))
+                        .requires(com.november.mcphone.platform.PlayerAccess.adminRequirement())
                         .then(Commands.literal("identity").executes(ctx -> {
                             ok(ctx.getSource(), "[脚本] 服务器身份 " + ServerIdentity.idOf(ctx.getSource().getServer()));
                             return 1;
@@ -57,39 +57,39 @@ public final class ScriptAdminCommand {
                                 .executes(ctx -> capabilities(ctx.getSource()))
                                 .then(Commands.literal("reload").executes(ctx -> reloadCapabilities(ctx.getSource()))))
                         .then(Commands.literal("approve")
-                                .then(Commands.argument("digest", StringArgumentType.word())
+                                .then(Commands.argument("digest", com.november.mcphone.platform.PlayerAccess.wordArgument())
                                         .executes(ctx -> approve(ctx.getSource(),
                                                 StringArgumentType.getString(ctx, "digest"), null, null))
-                                        .then(Commands.argument("actions", StringArgumentType.string())
+                                        .then(Commands.argument("actions", com.november.mcphone.platform.PlayerAccess.stringArgument())
                                                 .executes(ctx -> approve(ctx.getSource(),
                                                         StringArgumentType.getString(ctx, "digest"),
                                                         StringArgumentType.getString(ctx, "actions"), null))
-                                                .then(Commands.argument("caps", StringArgumentType.string())
+                                                .then(Commands.argument("caps", com.november.mcphone.platform.PlayerAccess.stringArgument())
                                                         .executes(ctx -> approve(ctx.getSource(),
                                                                 StringArgumentType.getString(ctx, "digest"),
                                                                 StringArgumentType.getString(ctx, "actions"),
                                                                 StringArgumentType.getString(ctx, "caps")))))))
                         .then(Commands.literal("remove")
-                                .then(Commands.argument("app", StringArgumentType.string())
+                                .then(Commands.argument("app", com.november.mcphone.platform.PlayerAccess.stringArgument())
                                         .executes(ctx -> remove(ctx.getSource(), StringArgumentType.getString(ctx, "app")))))
                         .then(Commands.literal("authorize")
-                                .then(Commands.argument("app", StringArgumentType.string())
-                                        .then(Commands.argument("target", StringArgumentType.string())
+                                .then(Commands.argument("app", com.november.mcphone.platform.PlayerAccess.stringArgument())
+                                        .then(Commands.argument("target", com.november.mcphone.platform.PlayerAccess.stringArgument())
                                                 .executes(ctx -> authorize(ctx.getSource(),
                                                         StringArgumentType.getString(ctx, "app"),
                                                         StringArgumentType.getString(ctx, "target"))))))
                         .then(Commands.literal("revoke")
-                                .then(Commands.argument("app", StringArgumentType.string())
-                                        .then(Commands.argument("target", StringArgumentType.string())
+                                .then(Commands.argument("app", com.november.mcphone.platform.PlayerAccess.stringArgument())
+                                        .then(Commands.argument("target", com.november.mcphone.platform.PlayerAccess.stringArgument())
                                                 .executes(ctx -> revoke(ctx.getSource(),
                                                         StringArgumentType.getString(ctx, "app"),
                                                         StringArgumentType.getString(ctx, "target"))))))
                         .then(Commands.literal("unlicenseAll")
-                                .then(Commands.argument("app", StringArgumentType.string())
+                                .then(Commands.argument("app", com.november.mcphone.platform.PlayerAccess.stringArgument())
                                         .executes(ctx -> unlicenseAll(ctx.getSource(),
                                                 StringArgumentType.getString(ctx, "app")))))
                         .then(Commands.literal("clearApp")
-                                .then(Commands.argument("app", StringArgumentType.string())
+                                .then(Commands.argument("app", com.november.mcphone.platform.PlayerAccess.stringArgument())
                                         .executes(ctx -> clearApp(ctx.getSource(),
                                                 StringArgumentType.getString(ctx, "app")))))));
     }

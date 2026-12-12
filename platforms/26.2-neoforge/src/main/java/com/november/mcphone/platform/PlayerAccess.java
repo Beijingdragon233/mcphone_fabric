@@ -46,4 +46,16 @@ public final class PlayerAccess {
     public static String dimensionId(ServerPlayer player) {
         return player.level().dimension().identifier().toString();
     }
+
+    public static java.util.function.Predicate<CommandSourceStack> adminRequirement() {
+        return PlayerAccess::admin;
+    }
+
+    public static com.mojang.brigadier.arguments.ArgumentType<String> wordArgument() {
+        return com.mojang.brigadier.arguments.StringArgumentType.word();
+    }
+
+    public static com.mojang.brigadier.arguments.ArgumentType<String> stringArgument() {
+        return com.mojang.brigadier.arguments.StringArgumentType.string();
+    }
 }

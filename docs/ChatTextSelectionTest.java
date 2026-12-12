@@ -31,7 +31,7 @@ public final class ChatTextSelectionTest {
         @Override public int width(FormattedCharSequence text) { return (int) Math.ceil(metrics.stringWidth(text)); }
         @Override public List<FormattedCharSequence> split(FormattedText text, int width) {
             return metrics.splitLines(text, width, Style.EMPTY).stream()
-                    .map(line -> FormattedCharSequence.forward(line.getString(), Style.EMPTY)).toList();
+                    .map(line -> FormattedCharSequence.forward(plainText(line), Style.EMPTY)).toList();
         }
     }
 

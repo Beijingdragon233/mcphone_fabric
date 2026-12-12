@@ -118,7 +118,7 @@ dependencies {
     implementation "net.fabricmc.fabric-api:fabric-api:${fabric_version}"
 
     include implementation("fr.delthas:javamp3:${javamp3_version}")
-    include implementation("com.formdev:flatlaf:${flatlaf_version}")
+    include implementation("com.formdev:flatlaf:${flatlaf_version}:no-natives")
 
     // Real Fabric 26.3 integrations.
     compileOnly "maven.modrinth:waystones:${waystones_version}"

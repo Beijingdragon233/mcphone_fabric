@@ -2,6 +2,7 @@ package com.november.mcphone.feature.terminal.menu;
 
 import com.november.mcphone.core.menu.ModMenus;
 import com.november.mcphone.feature.terminal.integration.Terminals;
+import com.november.mcphone.platform.Slots;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
@@ -95,40 +96,21 @@ public class TerminalSlotMenu extends AbstractContainerMenu {
         Player player = playerInventory.player;
         this.terminal = new TerminalSlotContainer(player);
 
-        addSlot(new Slot(terminal, 0, SLOT_X, SLOT_Y) {
-            /**
-             * 只收<b>装得进这一格</b>的终端。
-             *
-             * 问的是 {@link Terminals#isInstallable}，不是"是不是终端"——两者会不一样：
-             * Tom's 的基础无线终端是终端，但它没有"隔空打开"这回事（{@code canOpen} 恒为
-             * false，{@code open} 的方法体是一句 return）。装得进去却点不开，比装不进去
-             * 更难解释，所以它在这一步就被挡住。
-             *
-             * 认哪些牌子由 {@link Terminals} 现问现答，这里不认识任何一家存储模组——三家
-             * 全是软前置，这个类要在一家都没装的情况下也能加载。
-             */
-            @Override
-            public boolean mayPlace(ItemStack stack) {
-                return Terminals.isInstallable(stack);
-            }
-
-            @Override
-            public int getMaxStackSize() {
-                return 1;
-            }
-        });
+        // 只收装得进这一格的终端：问的是 Terminals.isInstallable，而非任意终端，
+        // 避免装得进去却无法隔空打开；三家存储模组全为软前置，由 Terminals 现问现答。
+        addSlot(Slots.singleFiltered(terminal, 0, SLOT_X, SLOT_Y, Terminals::isInstallable));
 
         // 玩家背包三行
         for (int row = 0; row < 3; row++) {
             for (int col = 0; col < COLUMNS; col++) {
-                addSlot(new Slot(playerInventory, col + row * COLUMNS + COLUMNS,
+                addSlot(Slots.inventory(playerInventory, col + row * COLUMNS + COLUMNS,
                         8 + col * SLOT_SIZE,
                         84 + row * SLOT_SIZE));
             }
         }
         // 快捷栏
         for (int col = 0; col < COLUMNS; col++) {
-            addSlot(new Slot(playerInventory, col, 8 + col * SLOT_SIZE, 142));
+            addSlot(Slots.hotbar(playerInventory, col, 8 + col * SLOT_SIZE, 142));
         }
     }
 

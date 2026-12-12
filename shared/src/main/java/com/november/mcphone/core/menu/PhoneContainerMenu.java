@@ -1,6 +1,7 @@
 package com.november.mcphone.core.menu;
 
 import com.november.mcphone.core.PhoneItem;
+import com.november.mcphone.platform.Slots;
 import net.minecraft.world.Container;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.player.Inventory;
@@ -78,7 +79,7 @@ public class PhoneContainerMenu extends AbstractContainerMenu {
         // ---- 容器内容：9 列 ----
         for (int row = 0; row < containerRows; row++) {
             for (int col = 0; col < COLUMNS; col++) {
-                addSlot(new Slot(container, col + row * COLUMNS,
+                addSlot(Slots.container(container, col + row * COLUMNS,
                         8 + col * SLOT_SIZE,
                         18 + row * SLOT_SIZE));
             }
@@ -87,7 +88,7 @@ public class PhoneContainerMenu extends AbstractContainerMenu {
         // ---- 玩家主背包（索引 9..35）----
         for (int row = 0; row < 3; row++) {
             for (int col = 0; col < COLUMNS; col++) {
-                addSlot(new Slot(playerInventory, col + row * COLUMNS + COLUMNS,
+                addSlot(Slots.inventory(playerInventory, col + row * COLUMNS + COLUMNS,
                         8 + col * SLOT_SIZE,
                         103 + row * SLOT_SIZE + rowOffset));
             }
@@ -95,7 +96,7 @@ public class PhoneContainerMenu extends AbstractContainerMenu {
 
         // ---- 快捷栏（索引 0..8）----
         for (int col = 0; col < COLUMNS; col++) {
-            addSlot(new Slot(playerInventory, col,
+            addSlot(Slots.hotbar(playerInventory, col,
                     8 + col * SLOT_SIZE,
                     161 + rowOffset));
         }

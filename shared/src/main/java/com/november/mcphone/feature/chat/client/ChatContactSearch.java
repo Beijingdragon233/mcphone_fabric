@@ -9,7 +9,7 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.network.chat.Component;
-import net.minecraft.util.Mth;
+import com.november.mcphone.core.Clamp;
 
 /** 搜索、群名称与个人介绍复用的单行输入；没有业务数据、网络请求或页面跳转。 */
 final class ChatContactSearch {
@@ -81,7 +81,7 @@ final class ChatContactSearch {
         if (button == 0) {
             box.setFocused(inside);
             if (inside) EditBoxes.click(box, (mx - originX) / ChatLayout.TEXT_SCALE,
-                    Mth.clamp((my - originY) / ChatLayout.TEXT_SCALE, 0, box.getHeight() - 1), button);
+                    Clamp.clamp((my - originY) / ChatLayout.TEXT_SCALE, 0, box.getHeight() - 1), button);
         }
         return inside;
     }

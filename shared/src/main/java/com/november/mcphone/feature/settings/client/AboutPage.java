@@ -14,7 +14,7 @@ import com.november.mcphone.platform.ModPresence;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
-import net.minecraft.util.Mth;
+import com.november.mcphone.core.Clamp;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -85,7 +85,7 @@ public final class AboutPage {
         final int top = y;
         final int bottom = phoneTop + screenH - navH;
 
-        scrollPx = Mth.clamp(scrollPx, 0, maxScroll);
+        scrollPx = Clamp.clamp(scrollPx, 0, maxScroll);
         y -= scrollPx;
 
         // 裁掉滚出去的部分，否则正文会画到状态栏和导航栏上
@@ -146,7 +146,7 @@ public final class AboutPage {
     public boolean mouseScrolled(double scrollY, Font font) {
         int step = font.lineHeight * 3;
         int before = scrollPx;
-        scrollPx = Mth.clamp(scrollPx - (int) (scrollY * step), 0, maxScroll);
+        scrollPx = Clamp.clamp(scrollPx - (int) (scrollY * step), 0, maxScroll);
         return scrollPx != before;
     }
 

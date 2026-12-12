@@ -48,30 +48,20 @@ public class DiscBayMenu extends AbstractContainerMenu {
 
         final RegistryAccess registries = playerInventory.player.level().registryAccess();
 
-        addSlot(new Slot(container, 0, DISC_SLOT_X, DISC_SLOT_Y) {
-            /** 只收放得响的唱片。判据整个委托给 {@link DiscService#isPlayableDisc}，与主手放入那条路必须是同一个 */
-            @Override
-            public boolean mayPlace(ItemStack stack) {
-                return DiscService.isPlayableDisc(registries, stack);
-            }
-
-            /** 一格只放一张。唱片本来就不叠，别的模组的未必守这条规矩 */
-            @Override
-            public int getMaxStackSize() {
-                return 1;
-            }
-        });
+        // 只收放得响的唱片且一格仅限一张；判据委托给 DiscService.isPlayableDisc。
+        addSlot(Slots.singleFiltered(container, 0, DISC_SLOT_X, DISC_SLOT_Y,
+                stack -> DiscService.isPlayableDisc(registries, stack)));
 
         for (int row = 0; row < 3; row++) {
             for (int col = 0; col < COLUMNS; col++) {
-                addSlot(new Slot(playerInventory, col + row * COLUMNS + COLUMNS,
+                addSlot(Slots.inventory(playerInventory, col + row * COLUMNS + COLUMNS,
                         8 + col * SLOT_SIZE,
                         51 + row * SLOT_SIZE));
             }
         }
 
         for (int col = 0; col < COLUMNS; col++) {
-            addSlot(new Slot(playerInventory, col, 8 + col * SLOT_SIZE, 109));
+            addSlot(Slots.hotbar(playerInventory, col, 8 + col * SLOT_SIZE, 109));
         }
     }
 

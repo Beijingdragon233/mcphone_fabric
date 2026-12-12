@@ -49,12 +49,12 @@ public final class ScriptClientCommand {
                 .then(LiteralArgumentBuilder.<S>literal("handshake")
                         .executes(ctx -> handshake(ctx.getSource(), feedback)))
                 .then(LiteralArgumentBuilder.<S>literal("rpc")
-                        .then(RequiredArgumentBuilder.<S, String>argument("app", StringArgumentType.string())
-                                .then(RequiredArgumentBuilder.<S, String>argument("action", StringArgumentType.string())
+                        .then(RequiredArgumentBuilder.<S, String>argument("app", com.november.mcphone.platform.PlayerAccess.stringArgument())
+                                .then(RequiredArgumentBuilder.<S, String>argument("action", com.november.mcphone.platform.PlayerAccess.stringArgument())
                                         .executes(ctx -> rpc(ctx, feedback, null, null))
-                                        .then(RequiredArgumentBuilder.<S, String>argument("deployRev", StringArgumentType.string())
+                                        .then(RequiredArgumentBuilder.<S, String>argument("deployRev", com.november.mcphone.platform.PlayerAccess.stringArgument())
                                                 .executes(ctx -> rpc(ctx, feedback, str(ctx, "deployRev"), null))
-                                                .then(RequiredArgumentBuilder.<S, String>argument("frontendDigest", StringArgumentType.string())
+                                                .then(RequiredArgumentBuilder.<S, String>argument("frontendDigest", com.november.mcphone.platform.PlayerAccess.stringArgument())
                                                         .executes(ctx -> rpc(ctx, feedback,
                                                                 str(ctx, "deployRev"), str(ctx, "frontendDigest")))))))));
     }

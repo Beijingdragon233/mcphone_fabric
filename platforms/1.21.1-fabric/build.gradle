@@ -95,7 +95,7 @@ dependencies {
     include implementation("fr.delthas:javamp3:${javamp3_version}")
 
     // FlatLaf —— 文件选择器（ImagePicker）的观感，同样 include 内嵌。
-    include implementation("com.formdev:flatlaf:${flatlaf_version}")
+    include implementation("com.formdev:flatlaf:${flatlaf_version}:no-natives")
 
     // === 可选联动依赖（编译期）—— 装了的就多一个 App/功能，没装则不出现 ===
     // Curios 在 1.21.1 Fabric 上【没有运行时构建】，但 shared/ 的 CuriosCompat

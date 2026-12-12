@@ -215,18 +215,17 @@ public final class ImageCodec {
         ResourceLocation location = ResourceLocation.fromNamespaceAndPath(
                 MCphone.MODID, namePrefix + (textureSeq++));
 
-        // 尺寸要在 register 之前取：DynamicTexture 接管 NativeImage 后不该再碰它
+        // 尺寸要在 register 之前取：DynamicTexture / 26.4 TextureResources 接管 NativeImage 后不该再碰它
         int width = image.getWidth();
         int height = image.getHeight();
-        Minecraft.getInstance().getTextureManager().register(location,
-                Textures.dynamicTexture(() -> location.toString(), image));
+        Textures.registerDynamic(location, () -> location.toString(), image);
         return new Texture(location, width, height);
     }
 
     /** 归还显存。贴图不再显示时必须调，否则它会一直留在 TextureManager 里 */
     public static void release(Texture texture) {
         if (texture != null) {
-            Minecraft.getInstance().getTextureManager().release(texture.location());
+            Textures.releaseDynamic(texture.location());
         }
     }
 

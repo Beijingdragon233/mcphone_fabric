@@ -4,7 +4,7 @@ import com.november.mcphone.MCphone;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.sounds.AudioStream;
 import net.minecraft.sounds.SoundSource;
-import net.minecraft.util.Mth;
+import com.november.mcphone.core.Clamp;
 
 import javax.sound.sampled.AudioFormat;
 
@@ -154,7 +154,7 @@ public final class LocalPlayback {
 
     /** App 里的音量，0..1，下一 tick 生效 */
     public static void setVolume(float v) {
-        volume = Mth.clamp(v, 0.0F, 1.0F);
+        volume = Clamp.clamp(v, 0.0F, 1.0F);
     }
 
     public static float getVolume() {
