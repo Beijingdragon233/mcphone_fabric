@@ -356,7 +356,7 @@
     ]
   },
   "26.4-forge": {
-    "minecraft": "26.4",
+    "minecraft": "26.4.1",
     "loader": "Forge",
     "loader_version": null,
     "server_config_sync": true,
@@ -368,7 +368,7 @@
     "unverified": [
       "gradle"
     ],
-    "note": "不打算做。本仓约定是 1.21 及以后走 NeoForge，Forge 只留在 1.20.1 那一档；这一行把「26.x 上没有 Forge」写成看得见的一条。loader_version 的 null 是决定、不是待查项。",
+    "note": "不打算做。本仓约定是 1.21 及以后走 NeoForge，Forge 只留在 1.20.1 那一档；这一行把「26.x 上没有 Forge」写成看得见的一条。loader_version 的 null 是决定、不是待查项。随 26.4-* 原地升到 26.4.1 以保持 targets.json 三加载器矩阵齐全。",
     "layers": [
       "1.20.3+",
       "1.20.5+",
@@ -377,16 +377,16 @@
     ]
   },
   "26.4-neoforge": {
-    "minecraft": "26.4",
+    "minecraft": "26.4.1",
     "loader": "NeoForge",
-    "loader_version": "26.4.0.0-beta",
+    "loader_version": "26.4.1.3-beta",
     "server_config_sync": true,
     "mappings": "official",
     "java": 25,
     "gradle": "9.2.1",
     "project": "platforms/26.4-neoforge",
     "buildable": true,
-    "note": "2026-12-12 使用 NeoForge 26.4.0.0-beta、ModDevGradle 2.0.150、Gradle 9.2.1、Java 25 完成完整 ./gradlew build：192 个任务、全部断言测试与结构闸（SPI、dist 隔离、Mixin 包隔离、私有引擎、数据包目录名、双胞胎基线、接缝清单）全部通过，修复 26.4 命令 .requires 需使用 PermissionProviderCheck 与字符串参数需使用 SerializableArgument（StringArgument），并移除 ImagePicker 的外部进程/PowerShell 调用以消除审核风控。产物 mcphone-1.12.1.3.jar 为 4,053,723 字节，SHA-256 A4DAC9C8A74FCFFA7A1A37EC1C95629939AA431C571AB73D66CDA9896F9A7706。真实 26.4 联动已接入 Waystones 26.4.0.1+neoforge-26.4、Balm 26.4.0.1+neoforge-26.4、Shogi 26.4.0.2+neoforge-26.4；Curios / AE2 / GuideME / AE2WTLib / Tom's Storage / Patchouli 尚无 26.4 构件，暂为 compileOnly API 桥接。已完成生产客户端创建世界与真机验收。",
+    "note": "2026-12-19 原地升级到 Minecraft 26.4.1：使用 NeoForge 26.4.1.3-beta、ModDevGradle 2.0.150、Gradle 9.2.1、Java 25，适配 NeoForge 26.4.1.3-beta 的 HUD 事件改名（RegisterGuiLayersEvent -> RegisterHudLayersEvent、VanillaGuiLayers -> VanillaHudLayers、RenderGuiEvent.Post -> RenderHudEvent.Post）并同步更新双胞胎基线（CameraHandler.java 343 -> 345）。完整 ./gradlew build 通过：192 个任务、150 份断言测试及全部结构闸（SPI、dist 隔离、Mixin 包隔离、私有引擎、数据包目录名、双胞胎基线、接缝清单）全部通过。产物 mcphone-1.12.1.5.jar 为 4,060,687 字节，SHA-256 0896816FA66F2B49770FBDBA80F0EAA60140C4BA605BF23FDA0DB73357D04B36。联动更新为 Waystones 26.4.0.1+neoforge-26.4、Balm 26.4.0.3+neoforge-26.4、Shogi 26.4.0.2+neoforge-26.4（localRuntime）；Curios 18.0.0-beta.2+26.4、AE2 26.4.1-alpha、GuideME 26.4.3-alpha、Tom's Storage 26.4-2.13.0 已升至 26.4/26.4.1 构件并保持 compileOnly；Patchouli 与 AE2WTLib 尚无 26.4/26.4.1 构件。尚未在 26.4.1 真机进世界验收。",
     "layers": [
       "1.20.3+",
       "1.20.5+",
@@ -397,7 +397,7 @@
     ]
   },
   "26.4-fabric": {
-    "minecraft": "26.4",
+    "minecraft": "26.4.1",
     "loader": "Fabric",
     "loader_version": "0.20.1",
     "server_config_sync": true,
@@ -406,7 +406,7 @@
     "gradle": "9.8.2",
     "project": "platforms/26.4-fabric",
     "buildable": true,
-    "note": "2026-12-12 使用 Fabric Loom 1.19.7、Gradle 9.8.2、Fabric Loader 0.20.1、Fabric API 0.169.3+26.4、Java 25 完成完整 ./gradlew build：191 个任务、全部断言测试与结构闸（SPI、dist 隔离、AccessWidener、Mixin 包隔离、私有引擎、数据包目录名、双胞胎基线、接缝清单）全部通过，修复 26.4 命令 .requires 需使用 PermissionProviderCheck 与字符串参数需使用 SerializableArgument（StringArgument），并移除 ImagePicker 的外部进程/PowerShell 调用且改用 flatlaf:no-natives 清零包内原生动态库。产物 mcphone-1.12.1.3.jar 为 4,920,219 字节，SHA-256 857267C79C8A79CD7E8E3CAAAED30189A60CE70F5E825E82DF93C838573F9762。无头 26.4 专用服务端实测使用正式包完整创建世界、加载 1921 条进度、启动脚本宿主与经济运行时并成功执行 /mcphone script identity 与 /mcphone economy status 后正常停服。相机取景框由平台自有的 26.4 CameraHudMixin 注入单参 Hud.extractRenderState(GuiGraphicsExtractor) 尾部。真实 26.4 联动已接入 Waystones 26.4.0.1+fabric-26.4、Balm 26.4.0.1+fabric-26.4、Shogi 26.4.0.2+fabric-26.4；其余联动尚无 26.4 构件，暂为 compileOnly。已完成生产客户端创建世界与真机验收。",
+    "note": "2026-12-19 原地升级到 Minecraft 26.4.1：使用 Fabric Loom 1.19.7、Gradle 9.8.2、Fabric Loader 0.20.1、Fabric API 0.170.0+26.4.1、Java 25，fabric.mod.json 的 minecraft 范围收紧至 ~26.4.1。完整 ./gradlew build 通过：191 个任务、151 份断言测试及全部结构闸（SPI、dist 隔离、AccessWidener、Mixin 包隔离、私有引擎、数据包目录名、双胞胎基线、接缝清单）全部通过。产物 mcphone-1.12.1.5.jar 为 4,927,274 字节，SHA-256 F576AA18BC751EB277C56A5359F81FDFABA5C4B2A8D5801A150EABA13F73A1F0。联动更新为 Waystones 26.4.0.1+fabric-26.4、Balm 26.4.0.3+fabric-26.4、Shogi 26.4.0.2+fabric-26.4（localRuntime）；Tom's Storage 26.4-2.13.0-fabric、Curios 18.0.0-beta.2+26.4、AE2 26.4.1-alpha、GuideME 26.4.3-alpha 保持 compileOnly；Patchouli 与 AE2WTLib 尚无 26.4/26.4.1 构件。尚未在 26.4.1 真机进世界验收。",
     "layers": [
       "1.20.3+",
       "1.20.5+",

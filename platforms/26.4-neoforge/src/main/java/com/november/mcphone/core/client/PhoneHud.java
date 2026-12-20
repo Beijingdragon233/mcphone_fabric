@@ -14,8 +14,8 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Player;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
-import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
-import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
+import net.neoforged.neoforge.client.event.RegisterHudLayersEvent;
+import net.neoforged.neoforge.client.gui.VanillaHudLayers;
 import org.lwjgl.sdl.SDLMouse;
 
 /**
@@ -71,7 +71,7 @@ import org.lwjgl.sdl.SDLMouse;
  * <h2>它什么时候不画</h2>
  *
  * F1 隐藏 HUD 时不画——这一条得自己写：原版把 hideGui 的判断烘在它自己那些层的 lambda
- * 里，用 {@code registerAbove} 插进 {@link net.neoforged.neoforge.client.gui.GuiLayerManager}
+ * 里，用 {@code registerAbove} 插进 {@link net.neoforged.neoforge.client.gui.HudLayerManager}
  * 的新层【不带】这道保护。
  *
  * 有任何界面开着时也不画：要么是别的界面把手机顶掉了，要么手机自己就是那个界面
@@ -136,8 +136,8 @@ public final class PhoneHud {
     public static PhoneScreen hudPhone() { return phone; }
 
     /** 由 MCphoneClient 构造函数挂到模组总线 */
-    public static void onRegisterLayers(RegisterGuiLayersEvent event) {
-        event.registerAbove(VanillaGuiLayers.HOTBAR, LAYER_ID, PhoneHud::render);
+    public static void onRegisterLayers(RegisterHudLayersEvent event) {
+        event.registerAbove(VanillaHudLayers.HOTBAR, LAYER_ID, PhoneHud::render);
     }
 
     //  每 tick 决定挂不挂、要不要唤起鼠标

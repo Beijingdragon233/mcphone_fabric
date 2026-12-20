@@ -5,7 +5,7 @@ import com.november.mcphone.platform.client.ClientMessages;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
-import net.neoforged.neoforge.client.event.RenderGuiEvent;
+import net.neoforged.neoforge.client.event.RenderHudEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 
 /**
@@ -49,7 +49,7 @@ public final class CameraHandler {
         }
     }
 
-    public static void onRenderGui(RenderGuiEvent.Post event) {
+    public static void onRenderGui(RenderHudEvent.Post event) {
         if (!CameraMode.isActive()) return;
 
         Minecraft mc = Minecraft.getInstance();

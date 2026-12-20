@@ -43,7 +43,7 @@
     "com/november/mcphone/core/script/net/ScriptNetworking.java": 241,
     "com/november/mcphone/core/script/server/economy/Scores.java": 25,
     "com/november/mcphone/feature/camera/client/CameraFlash.java": 661,
-    "com/november/mcphone/feature/camera/client/CameraHandler.java": 343,
+    "com/november/mcphone/feature/camera/client/CameraHandler.java": 345,
     "com/november/mcphone/feature/chat/ChatImageStore.java": 30,
     "com/november/mcphone/feature/chat/ChatImageUploads.java": 27,
     "com/november/mcphone/feature/chat/ChatMessage.java": 25,

@@ -63,7 +63,7 @@ on:
           - curseforge
           - modrinth
       target_scope:
-        description: '发布目标范围：unofficial_only 只发上游官方不提供的版本（26.1.2-fabric / 26.2 / 26.3 / 26.4 等）；all 发全部 buildable 目标'
+        description: '发布目标范围：unofficial_only 只发上游官方不提供的版本（26.1.2-fabric / 26.2 / 26.3 / 26.4.1 等）；all 发全部 buildable 目标'
         required: true
         type: choice
         default: unofficial_only
