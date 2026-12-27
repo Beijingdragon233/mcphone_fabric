@@ -5,7 +5,6 @@ import com.november.mcphone.core.client.AppHotkeyHandler;
 import com.november.mcphone.core.client.ClientConfig;
 import com.november.mcphone.core.client.MCphoneKeyBindings;
 import com.november.mcphone.core.client.PhoneHud;
-import com.november.mcphone.core.client.PhoneContainerScreen;
 import com.november.mcphone.core.client.PhoneKeyHandler;
 import com.november.mcphone.core.client.PhoneScreenOnSync;
 import com.november.mcphone.core.client.PhoneScreenRegistry;
@@ -26,7 +25,6 @@ import com.november.mcphone.feature.music.client.NetSongPlayback;
 import com.november.mcphone.feature.music.client.MusicController;
 import com.november.mcphone.feature.music.client.playback.LocalPlayback;
 import com.november.mcphone.feature.notes.net.NotesClientCache;
-import com.november.mcphone.feature.settings.client.WallpaperStore;
 import com.november.mcphone.feature.store.net.StoreClientCache;
 import com.november.mcphone.feature.clock.client.PlayTime;
 import com.november.mcphone.feature.terminal.client.TerminalSlotScreen;
@@ -184,7 +182,6 @@ public class MCphoneClient {
     /** 把菜单类型与界面类绑定。不注册的话，服务端 openMenu 后客户端什么都不显示。 */
     @SubscribeEvent
     static void onRegisterMenuScreens(RegisterMenuScreensEvent event) {
-        event.register(ModMenus.ENDER_CHEST.get(), PhoneContainerScreen::new);
         event.register(ModMenus.DISC_BAY.get(), DiscBayScreen::new);
         event.register(ModMenus.TERMINAL_SLOT.get(), TerminalSlotScreen::new);
     }
@@ -197,9 +194,6 @@ public class MCphoneClient {
 
         // 必须在 App 目录构建之前：BrowserApp 登记时会问后端在不在
         com.november.mcphone.feature.browser.client.BrowserBackends.installDefault();
-
-        // 壁纸加载会创建 DynamicTexture，必须在主渲染线程执行
-        event.enqueueWork(WallpaperStore::scan);
 
         // 触发 PhoneScreenRegistry 延迟加载（内建 + SPI）
         PhoneScreenRegistry.getAppCount();

@@ -29,7 +29,6 @@ public final class BuiltinAppPrices implements IAppPriceProvider {
     public Map<ResourceLocation, ICost> prices() {
         Map<ResourceLocation, ICost> out = new LinkedHashMap<>();
 
-        out.put(app("ender_chest"), ICost.of(Items.ENDER_CHEST, 1));
 
         Item warpStone = ItemLookup.get(WARP_STONE_ITEM);
         if (warpStone != Items.AIR) {

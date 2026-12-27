@@ -5,7 +5,6 @@ import com.november.mcphone.core.client.AppHotkeyHandler;
 import com.november.mcphone.core.client.ClientConfig;
 import com.november.mcphone.core.client.MCphoneKeyBindings;
 import com.november.mcphone.core.client.PhoneHud;
-import com.november.mcphone.core.client.PhoneContainerScreen;
 import com.november.mcphone.core.client.PhoneKeyHandler;
 import com.november.mcphone.core.client.PhoneScreenOnSync;
 import com.november.mcphone.core.client.PhoneScreenRegistry;
@@ -13,7 +12,6 @@ import com.november.mcphone.core.script.client.LocalScriptSource;
 import com.november.mcphone.core.client.PhoneSession;
 import com.november.mcphone.core.client.PhoneSkin;
 import com.november.mcphone.core.menu.ModMenus;
-import com.november.mcphone.core.menu.PhoneContainerMenu;
 import com.november.mcphone.core.script.client.tex.AppTextures;
 import com.november.mcphone.feature.camera.client.CameraFlash;
 import com.november.mcphone.feature.camera.client.CameraHandler;
@@ -29,7 +27,6 @@ import com.november.mcphone.feature.music.client.MusicController;
 import com.november.mcphone.feature.music.client.playback.LocalPlayback;
 import com.november.mcphone.feature.music.menu.DiscBayMenu;
 import com.november.mcphone.feature.notes.net.NotesClientCache;
-import com.november.mcphone.feature.settings.client.WallpaperStore;
 import com.november.mcphone.feature.store.net.StoreClientCache;
 import com.november.mcphone.feature.clock.client.PlayTime;
 import com.november.mcphone.feature.terminal.client.TerminalSlotScreen;
@@ -190,8 +187,6 @@ public class MCphoneClient {
     @SubscribeEvent
     static void onRegisterMenuScreens(RegisterEvent event) {
         event.register(ClientRegistries.MENU_SCREEN, helper -> {
-            helper.register(Objects.requireNonNull(BuiltInRegistries.MENU.getKey(ModMenus.ENDER_CHEST.get())),
-                    (MenuScreens.ScreenConstructor<PhoneContainerMenu, PhoneContainerScreen>) PhoneContainerScreen::new);
             helper.register(Objects.requireNonNull(BuiltInRegistries.MENU.getKey(ModMenus.DISC_BAY.get())),
                     (MenuScreens.ScreenConstructor<DiscBayMenu, DiscBayScreen>) DiscBayScreen::new);
             helper.register(Objects.requireNonNull(BuiltInRegistries.MENU.getKey(ModMenus.TERMINAL_SLOT.get())),
@@ -203,9 +198,6 @@ public class MCphoneClient {
     static void onClientSetup(FMLClientSetupEvent event) {
         // 必须在 App 目录构建之前：BrowserApp 登记时会问后端在不在
         com.november.mcphone.feature.browser.client.BrowserBackends.installDefault();
-
-        // 壁纸加载会创建 DynamicTexture，必须在主渲染线程执行
-        event.enqueueWork(WallpaperStore::scan);
 
         // 触发 PhoneScreenRegistry 延迟加载（内建 + SPI）
         PhoneScreenRegistry.getAppCount();

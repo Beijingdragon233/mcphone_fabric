@@ -328,7 +328,7 @@ Minecraft 1.20.1，在其之前，那一侧只能使用能力。`getCapability(.
 
 <!-- 下面这段由 ./gradlew updateSeamsDoc 生成，别手改：1.20.1-forge -->
 
-#### 共用代码引用了的（95）
+#### 共用代码引用了的（94）
 
 **新平台必须提供同名类型**，否则 shared/ 与共享层编不过。全限定名是硬约束；方法体是抄现成的一份还是自己写，看那个文件。
 
@@ -374,7 +374,6 @@ Minecraft 1.20.1，在其之前，那一侧只能使用能力。`getCapability(.
 - `feature.chat.net.SendChatMessagePacket`
 - `feature.chat.net.TeleportToFriendPacket`
 - `feature.chat.profile.net.ProfileRequestPacket`
-- `feature.enderchest.net.OpenEnderChestPacket`
 - `feature.music.DiscService`　—— 加载器导入
 - `feature.music.NetSong`
 - `feature.music.net.DiscActionPacket`
