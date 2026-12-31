@@ -1,5 +1,6 @@
 package com.november.mcphone.core.client;
 
+import com.november.mcphone.api.client.app.IPhoneApp;
 import com.november.mcphone.platform.client.Transforms;
 import com.november.mcphone.platform.client.Draw;
 import net.minecraft.client.gui.Font;
@@ -49,6 +50,56 @@ import java.time.format.DateTimeFormatter;
 public final class GuiUtil {
 
     private GuiUtil() {}
+
+    /**
+     * 当前贴图调制的 ARGB，-1 表示不染色。
+     *
+     * 新版 2D 提取栈已移除全局 setColor，因此透明度统一在这里叠乘到
+     * Draw.blitTexture 的 ARGB 参数上，对旧式封装与 2D 提取栈同时成立。
+     */
+    private static int textureTint = -1;
+
+    /** 保留原色的透明度，再乘以动画进度。 */
+    public static int withOpacity(int color, float opacity) {
+        return (color & 0xFFFFFF) | (Math.round((color >>> 24) * opacity) << 24);
+    }
+
+    /** 贴图透明度只作用于本次绘制，异常时也恢复后续指令的颜色。 */
+    public static void withTextureOpacity(GuiGraphics g, float opacity, Runnable draw) {
+        withTextureColor(g, 1f, 1f, 1f, opacity, draw);
+    }
+
+    /** 同时调制贴图亮度（RGB）与透明度（alpha），用于转场中的圆角补色等。 */
+    public static void withTextureColor(GuiGraphics g, float r, float gr, float b, float a, Runnable draw) {
+        if (r >= 1f && gr >= 1f && b >= 1f && a >= 1f) {
+            draw.run();
+            return;
+        }
+        int previous = textureTint;
+        int pR = previous == -1 ? 255 : (previous >>> 16) & 255;
+        int pG = previous == -1 ? 255 : (previous >>> 8) & 255;
+        int pB = previous == -1 ? 255 : previous & 255;
+        int pA = previous == -1 ? 255 : (previous >>> 24) & 255;
+        int channelR = Math.round(pR * r), channelG = Math.round(pG * gr), channelB = Math.round(pB * b);
+        int alpha = Math.round(pA * a);
+        textureTint = (alpha & 255) << 24 | (channelR & 255) << 16 | (channelG & 255) << 8 | (channelB & 255);
+        try {
+            draw.run();
+        } finally {
+            textureTint = previous;
+        }
+    }
+
+    /** 把当前贴图调制色与显式 ARGB（-1 表示不染色）合并；不改动原图的 RGB，只乘透明度或显式染色。 */
+    private static int combineTint(int color) {
+        if (textureTint == -1) return color;
+        if (color == -1) return textureTint;
+        int a = Math.round(((textureTint >>> 24) & 255) * ((color >>> 24) & 255) / 255f);
+        int r = Math.min(255, ((textureTint >>> 16) & 255) * ((color >>> 16) & 255) / 255);
+        int gr = Math.min(255, ((textureTint >>> 8) & 255) * ((color >>> 8) & 255) / 255);
+        int b = Math.min(255, (textureTint & 255) * (color & 255) / 255);
+        return (a & 255) << 24 | (r & 255) << 16 | (gr & 255) << 8 | (b & 255);
+    }
 
     /** 标题栏共用的文件夹按钮；贴图大小与点击区域分开，保持小屏幕的内容密度。 */
     public static final int FOLDER_BUTTON_SIZE = 16;
@@ -119,6 +170,21 @@ public final class GuiUtil {
         drawTexture(g, tex, x, y, w, h, 0, 0, texW, texH, texW, texH);
     }
 
+    public static void drawTexture(GuiGraphics g, ResourceLocation tex, int x, int y, int w, int h,
+                                   int texW, int texH, float opacity) {
+        if (opacity >= 1) drawTexture(g, tex, x, y, w, h, texW, texH);
+        else withTextureOpacity(g, opacity, () -> drawTexture(g, tex, x, y, w, h, texW, texH));
+    }
+
+    /** 普通图标直接绘制。桌面、拖动和转场都保留应用自己的动态图标。 */
+    public static void drawAppIcon(GuiGraphics g, IPhoneApp app, int x, int y, int size, float tick, float opacity) {
+        if (opacity >= 1f) {
+            app.renderIcon(g, x, y, size, tick);
+        } else {
+            withTextureOpacity(g, opacity, () -> app.renderIcon(g, x, y, size, tick));
+        }
+    }
+
     /** 只画贴图的一块（裁剪用），参数顺序同 GuiGraphics 的 11 参重载：目标宽高在前、UV 在后 */
     public static void drawTexture(GuiGraphics g, ResourceLocation tex,
                                    int x, int y, int w, int h,
@@ -132,7 +198,7 @@ public final class GuiUtil {
                                    int x, int y, int w, int h,
                                    float u, float v, int srcW, int srcH,
                                    int texW, int texH, int color) {
-        Draw.blitTexture(g, tex, x, y, w, h, u, v, srcW, srcH, texW, texH, color);
+        Draw.blitTexture(g, tex, x, y, w, h, u, v, srcW, srcH, texW, texH, combineTint(color));
     }
 
     /**
@@ -205,8 +271,8 @@ public final class GuiUtil {
         }
 
         // 源图上对应的边角有多少像素。贴图是设计尺寸的几倍，这里就是几倍
-        int sbx = Math.max(1, Math.round((float) corner * texW / designW));
-        int sby = Math.max(1, Math.round((float) corner * texH / designH));
+        int sbx = texW == designW ? corner : Math.max(1, Math.round((float) corner * texW / designW));
+        int sby = texH == designH ? corner : Math.max(1, Math.round((float) corner * texH / designH));
         if (sbx > (texW - 1) / 2 || sby > (texH - 1) / 2) {
             drawTexture(g, tex, x, y, w, h, 0, 0, texW, texH, texW, texH, color);
             return;
@@ -262,6 +328,11 @@ public final class GuiUtil {
      * 滚动控件，先看 {@link com.november.mcphone.api.client.ui.PhoneMultiLineEditBox}。
      */
     public static void enableScissor(GuiGraphics g, int x1, int y1, int x2, int y2) {
+        enableScissor(g, (float) x1, y1, x2, y2);
+    }
+
+    /** 动画窗口保留亚像素坐标，应用当前矩阵后再对齐屏幕像素。 */
+    public static void enableScissor(GuiGraphics g, float x1, float y1, float x2, float y2) {
         // 「这个点变换之后落在哪」收在 Transforms 里 —— 1.21.1 那边是 PoseStack 顶上的
         // Matrix4f，26.x 那边栈本身就是 Matrix3x2f，两句写不到一起去。
         float ax = Transforms.mapX(g, x1, y1);

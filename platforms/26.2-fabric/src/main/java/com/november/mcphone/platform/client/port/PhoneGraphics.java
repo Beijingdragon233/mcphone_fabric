@@ -1,5 +1,6 @@
 package com.november.mcphone.platform.client.port;
 
+import com.mojang.blaze3d.textures.GpuTexture;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -15,6 +16,11 @@ import java.util.function.Consumer;
 
 /** 旧式 PhoneGraphics 调用面到 26.x 提取器的适配层。 */
 public final class PhoneGraphics {
+    /** 局部回读缓冲所需的字节容量。 */
+    public static long readbackBytes(GpuTexture source, int width, int height) {
+        return (long) width * height * source.getFormat().blockSize();
+    }
+
     private final GuiGraphicsExtractor graphics;
     private final PoseStack pose = new PoseStack();
 

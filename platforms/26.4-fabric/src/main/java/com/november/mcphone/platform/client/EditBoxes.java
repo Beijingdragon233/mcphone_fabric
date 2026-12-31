@@ -29,7 +29,7 @@ public final class EditBoxes {
     }
 
     public static boolean key(AbstractWidget w, int keyCode, int scanCode, int modifiers) {
-        return w.keyPressed(new KeyEvent(scanCode, keyCode, modifiers, false));
+        return w.keyPressed(new KeyEvent(keyCode, scanCode, modifiers, false));
     }
 
     public static boolean character(AbstractWidget w, char c, int modifiers) {

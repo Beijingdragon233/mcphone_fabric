@@ -2,6 +2,7 @@ package com.november.mcphone.core.client;
 
 import com.november.mcphone.MCphone;
 import com.november.mcphone.api.client.app.IPhoneApp;
+import com.november.mcphone.core.client.anim.AppTransition;
 import com.november.mcphone.core.client.home.HomeArrangement;
 import com.november.mcphone.core.client.home.HomeBackdrop;
 import com.november.mcphone.core.client.home.HomeFolderView;
@@ -23,6 +24,7 @@ import com.november.mcphone.feature.chat.client.ChatAttachment;
 import com.november.mcphone.core.ServerConfig;
 import com.november.mcphone.feature.chat.client.ChatImageCache;
 import com.november.mcphone.feature.chat.client.ChatImageSender;
+import com.november.mcphone.feature.chat.client.FtbTeamsChat;
 import com.november.mcphone.feature.chat.client.ChatList;
 import com.november.mcphone.feature.chat.client.ChatContacts;
 import com.november.mcphone.feature.chat.client.ChatProfile;
@@ -172,6 +174,8 @@ public final class PhoneScreen extends PhoneScreenBase {
     /** 待打开的会话对端：navigateTo 不带参数，进会话前先存这里 */
     private UUID pendingConversationPeer;
     private boolean pendingConversationIsGroup;
+    /** 当前/待打开的是 FTB Teams 队伍聊天：复用群聊页面与返回逻辑，但不是 MCphone 群。 */
+    private boolean pendingConversationFtbTeam;
     private boolean inConversation() { return mode == Mode.CHAT_CONVERSATION || mode == Mode.CHAT_GROUP_CONVERSATION; }
     private Mode conversationMode() { return pendingConversationIsGroup ? Mode.CHAT_GROUP_CONVERSATION : Mode.CHAT_CONVERSATION; }
 
@@ -186,6 +190,7 @@ public final class PhoneScreen extends PhoneScreenBase {
     private final HomeGrid homeGrid = new HomeGrid();
     private final HomeFolderView homeFolder = new HomeFolderView();
     private final HomeBackdrop folderBackdrop = new HomeBackdrop();
+    private AppTransitionRenderer appMotion;
 
     private int phoneLeft, phoneTop;
 
@@ -269,6 +274,16 @@ public final class PhoneScreen extends PhoneScreenBase {
 
     public void navigateTo(Mode target) {
         if (this.mode == target) return;
+        // FTB 队伍会话的开关已关、退出队伍或换了队伍时，不恢复旧会话，回聊天列表。
+        if (target == Mode.CHAT_GROUP_CONVERSATION
+                && (pendingConversationFtbTeam || FtbTeamsChat.matchesTeam(pendingConversationPeer))
+                && !FtbTeamsChat.isCurrentTeam(pendingConversationPeer)) {
+            pendingConversationFtbTeam = false;
+            target = Mode.CHAT;
+        }
+        // onClose 可以打开另一页。先交还旧动画的控制权，避免下一帧再次关闭新页面。
+        if (target == Mode.MAIN) appMotion = null;
+        else if (appMotion != null) appMotion.finishOpen();
         if (mode == Mode.MAIN) {
             homeFolder.close();
             homeGrid.cancelInput();
@@ -334,8 +349,16 @@ public final class PhoneScreen extends PhoneScreenBase {
             // 资料页也可能持有暂离的会话；真正离开时按资源归属清理，不只看当前页面。
             if (chatConversation.peer()!=null) chatConversation.close();
             if (target == Mode.CHAT_CONVERSATION) chatConversation.open(pendingConversationPeer);
-            if (target == Mode.CHAT_GROUP_CONVERSATION) chatConversation.openGroup(pendingConversationPeer);
+            if (target == Mode.CHAT_GROUP_CONVERSATION) {
+                if (pendingConversationFtbTeam || FtbTeamsChat.matchesTeam(pendingConversationPeer)) {
+                    pendingConversationFtbTeam = true;
+                    chatConversation.openFtbTeam();
+                } else {
+                    chatConversation.openGroup(pendingConversationPeer);
+                }
+            }
         }
+        if (target == Mode.CHAT_CONVERSATION) pendingConversationFtbTeam = false;
         if (target == Mode.CHAT_CONVERSATION || target == Mode.CHAT_GROUP_CONVERSATION) pendingConversationIsGroup = target == Mode.CHAT_GROUP_CONVERSATION;
         if (mode == Mode.CHAT_GROUP_CREATE) chatGroupCreate.close();
         if (target == Mode.CHAT_GROUP_CREATE) chatGroupCreate.open();
@@ -358,7 +381,7 @@ public final class PhoneScreen extends PhoneScreenBase {
 
         // 每次进书架都重扫一遍书源，理由见 BookList.open()
         if (this.mode == Mode.READER) bookList.close();
-        if (target == Mode.READER) bookList.open();
+        if (target == Mode.READER) bookList.open(font, metrics.contentWidth());
 
         // 离开阅读页就把书放掉：那里面攥着整本书的文本，几 MB
         if (this.mode == Mode.TXT_BOOK && target != Mode.TXT_BOOK) txtReader.close();
@@ -419,6 +442,10 @@ public final class PhoneScreen extends PhoneScreenBase {
             importStickers(files);
             return;
         }
+        if (mode == Mode.CHAT_GROUP_CONVERSATION && chatConversation.isFtbTeam()) {
+            tellPlayer("mcphone.chat.ftbteam.no_images");
+            return;
+        }
 
         // 书架/书城/正在看书时拖进来 txt ＝ 收进小说目录。与表情同一个道理：那一页的语境
         // 就是"我的书"，而这是除了自己去翻文件夹之外唯一的导入方式
@@ -473,7 +500,7 @@ public final class PhoneScreen extends PhoneScreenBase {
 
         // 书城那张表是缓存的，不刷新的话玩家要退出去再进来才看得见
         BookSources.refreshAll();
-        bookList.open();
+        bookList.open(font, metrics.contentWidth());
 
         tellPlayer("mcphone.reader.txt.imported",
                 added == 1 ? last : String.valueOf(added));
@@ -570,6 +597,54 @@ public final class PhoneScreen extends PhoneScreenBase {
         }
     }
 
+    private void launchFromIcon(IPhoneApp app, AppTransition.Icon icon, HomeFolderView.Origin source) {
+        if (source != null) homeFolder.close();
+        launchApp(app);
+        // 只为实际进入本机的页面做动画。打开相机、容器、原生 Screen 和失败回退都不等待。
+        if (mode == Mode.MAIN || icon == null || minecraft == null || Screens.current(minecraft) != this) return;
+        if (source == null) folderBackdrop.captureDesktop(homeGrid.cellBounds(icon));
+        String desktopId = source == null ? app.getId().toString() : source.id();
+        appMotion = new AppTransitionRenderer(app, desktopId, metrics, icon, source);
+    }
+
+    private boolean movingApp() {
+        return appMotion != null && appMotion.moving();
+    }
+
+    private boolean transitioning() {
+        return homeFolder.moving() || movingApp();
+    }
+
+    private boolean closingApp() {
+        return appMotion != null && appMotion.closing();
+    }
+
+    private void returnHome() {
+        if (appMotion == null || !appMotion.close(homeGrid, AppTransitionRenderer.now())) {
+            navigateTo(Mode.MAIN);
+        } else if (mode == Mode.ADDON_PAGE) {
+            // 收回期间鼠标松手不交给页面。即使中途反向，也不能留下旧的按键或拖动。
+            addonHost.interactive(false);
+            leaveFailedAddon();
+        }
+    }
+
+    // 归位前保留活动页，因而反向时不需要二次触发 onPress / onOpen。
+    private void finishMotion(long time) {
+        homeFolder.finishMotion(time);
+        if (appMotion == null || !appMotion.done(time)) return;
+        if (appMotion.closing()) {
+            var source = appMotion.source();
+            appMotion = null;
+            navigateTo(Mode.MAIN);
+            // 只有从文件夹启动未完成时的反向操作，才恢复到原来的文件夹页。
+            if (source != null && mode == Mode.MAIN
+                    && (hudOwned || minecraft != null && Screens.current(minecraft) == this)) {
+                homeFolder.restore(source);
+            }
+        } else appMotion.finishOpen();
+    }
+
     private PhoneViewport addonViewport() {
         computeLayout();
         int contentY = phoneTop + PhoneTheme.STATUS_BAR_HEIGHT;
@@ -584,11 +659,12 @@ public final class PhoneScreen extends PhoneScreenBase {
     }
 
     private boolean addonInteractive() {
-        return !changelogPopup && minecraft != null
+        return !changelogPopup && !closingApp() && minecraft != null
                 && Screens.current(minecraft) == this && minecraft.isWindowActive();
     }
 
     private void openAddonPage(IPhonePage page) {
+        if (mode == Mode.ADDON_PAGE) appMotion = null;
         addonHost.open(page, addonViewport(), addonInteractive());
         navigateTo(addonHost.page() != null ? Mode.ADDON_PAGE : Mode.MAIN);
     }
@@ -625,13 +701,12 @@ public final class PhoneScreen extends PhoneScreenBase {
         try (var scope = new PhonePoseScope(g.pose())) {
             canvas.clipped(viewport.x(), viewport.y(), viewport.width(), viewport.height(),
                     () -> callPage(p -> { p.render(canvas); return true; }));
-        } finally {
-            healLeakedScissor(g, page);
         }
     }
 
     /** Screen 由原版 tick；后台 HUD 由 PhoneHud tick，二者互斥。 */
     @Override public void tick() {
+        finishMotion(AppTransitionRenderer.now());
         homeFolder.tick();
         super.tick();
         if (chatConversation.profileSuspended()) chatConversation.tick();
@@ -706,7 +781,7 @@ public final class PhoneScreen extends PhoneScreenBase {
 
     /** 导航栏 ◁ 走这里；ESC 不退层而是直接关机，见 {@link #keyPressed}。真的退了一层才 true */
     private boolean goBackOneLevel() {
-        if (inHomeFolder()) { homeFolder.back(); return true; }
+        if (inHomeFolder()) { homeFolder.back(AppTransitionRenderer.now()); return true; }
         if (mode == Mode.CHANGELOG) { navigateTo(Mode.SETTINGS); return true; }
         if (mode == Mode.GALLERY && gallery.backToGrid()) return true;
 
@@ -771,7 +846,7 @@ public final class PhoneScreen extends PhoneScreenBase {
 
         if (mode == Mode.ADDON_PAGE) {
             if (callPage(IPhonePage::onBack)) return true;
-            navigateTo(Mode.MAIN);
+            returnHome();
             return true;
         }
 
@@ -797,7 +872,7 @@ public final class PhoneScreen extends PhoneScreenBase {
         }
 
         if (mode != Mode.MAIN) {
-            navigateTo(Mode.MAIN);
+            returnHome();
             return true;
         }
         return false;
@@ -869,6 +944,7 @@ public final class PhoneScreen extends PhoneScreenBase {
         if (target == null || target == Mode.MAIN) return;
 
         pendingConversationPeer = PhoneSession.resumePeer(location);
+        pendingConversationFtbTeam = PhoneSession.resumeFtbTeam(location);
         navigateTo(target);
     }
 
@@ -939,11 +1015,85 @@ public final class PhoneScreen extends PhoneScreenBase {
         // 从这里往下，所有页面拿到的都是换算过的坐标——它们按 120×200 算命中，
         // 而屏幕上画出来的是放大过的。{@link #render} 里那句铺背景的用的是原始坐标：
         // 它铺的是整个窗口，不在手机这层缩放里
+        long motionTime = AppTransitionRenderer.now();
+        finishMotion(motionTime);
         final double pointerX = unscaledX(rawMouseX);
         final double pointerY = unscaledY(rawMouseY);
         final int mouseX = changelogPopup ? NO_MOUSE : (int) Math.round(pointerX);
         final int mouseY = changelogPopup ? NO_MOUSE : (int) Math.round(pointerY);
 
+        int sh = metrics.screenH();
+
+        // 缩放的支点是【整块屏幕】的正中，与鼠标那两个反变换（unscaledX/Y）必须同一个点，
+        // 包含平板右侧导航栏。
+        float scale = renderScale();
+        int cx = phoneLeft + metrics.screenW() / 2;
+        int cy = phoneTop + metrics.screenH() / 2;
+
+        Transforms.push(g);
+        Transforms.translate(g, cx, cy);
+        Transforms.scale(g, scale, scale);
+        Transforms.translate(g, -cx, -cy);
+
+        boolean folderOpen = inHomeFolder();
+        var folderFrame = folderOpen ? homeFolder.frame(motionTime) : null;
+        PhoneChassis.drawScreenBackground(g, phoneLeft, phoneTop, metrics.screenW(), sh);
+        if (folderOpen) {
+            homeGrid.renderBehindFolder(g, phoneLeft, phoneTop, metrics, font, partialTick, folderBackdrop,
+                    homeFolder.folderId(), homeFolder.anchor(), folderFrame == null ? 1 : folderFrame.depth());
+        } else if (appMotion == null) {
+            folderBackdrop.clearDesktop();
+        }
+
+        if (mode == Mode.MAIN) {
+            PhoneChassis.drawStatusBar(g, font, phoneLeft, phoneTop, metrics, !folderOpen);
+            if (folderOpen) {
+                homeFolder.render(g, phoneLeft, phoneTop, metrics, font, mouseX, mouseY, partialTick,
+                        folderBackdrop, folderFrame);
+            } else {
+                homeGrid.render(g, phoneLeft, phoneTop, metrics, font, nowMs, mouseX, mouseY, partialTick);
+                if (!changelogPopup) {
+                    var window = Minecraft.getInstance().getWindow();
+                    folderBackdrop.rememberDesktop(phoneLeft, phoneTop, metrics, scale,
+                            window.getGuiScaledWidth(), window.getGuiScaledHeight());
+                }
+            }
+        } else {
+            IPhonePage addon = mode == Mode.ADDON_PAGE ? addonHost.page() : null;
+            try {
+                if (movingApp()) {
+                    if (mode == Mode.CHAT && !appMotion.closing()) chatList.prepareOpening(font, metrics.contentWidth());
+                    appMotion.draw(g, phoneLeft, phoneTop, font, partialTick, homeGrid, folderBackdrop, motionTime,
+                            () -> drawAppPage(g, NO_MOUSE, NO_MOUSE, partialTick));
+                    PhoneChassis.drawStatusBar(g, font, phoneLeft, phoneTop, metrics);
+                } else {
+                    PhoneChassis.drawStatusBar(g, font, phoneLeft, phoneTop, metrics);
+                    drawAppPage(g, mouseX, mouseY, partialTick);
+                }
+            } finally {
+                // 宿主的窗口裁剪也要先出栈，否则会被当成附属泄漏。
+                if (addon != null) healLeakedScissor(g, addon);
+            }
+        }
+
+        PhoneChassis.drawNavBar(g, font, phoneLeft, phoneTop, metrics, mouseX, mouseY, !folderOpen);
+        if (changelogPopup) {
+            changelogDialog.render(g, phoneLeft, phoneTop, metrics.screenW(), sh, PhoneTheme.STATUS_BAR_HEIGHT, metrics.bottomNavHeight(),
+                    font, true, pointerX, pointerY);
+            if (changelogRecord != null) {
+                ChangelogClient.shown(changelogRecord);
+                changelogRecord = null;
+            }
+        }
+
+        // 外壳最后画，盖在不透明的状态栏与导航栏之上；仍在 pushPose 内，开机动画要一起缩放。
+        PhoneChassis.drawFrame(g, phoneLeft, phoneTop, metrics.screenW(), sh, metrics);
+
+        Transforms.pop(g);
+
+    }
+
+    private void drawAppPage(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         // 下面每一页都要这四个数。取成局部量是为了让分派那一长串看得见页面之间的差别
         // （谁多收一个 partialTick、谁要窗口尺寸），而不是被四个一模一样的常量名淹掉
         //
@@ -955,43 +1105,9 @@ public final class PhoneScreen extends PhoneScreenBase {
         final int statusH = PhoneTheme.STATUS_BAR_HEIGHT;
         final int navH = metrics.bottomNavHeight();
 
-        // 缩放的支点是【整块屏幕】的正中，与鼠标那两个反变换（unscaledX/Y）必须同一个点，
-        // 所以这儿用 screenW/screenH 而不是上面那两个
-        float scale = renderScale();
-        int cx = phoneLeft + metrics.screenW() / 2;
-        int cy = phoneTop + metrics.screenH() / 2;
-
-        Transforms.push(g);
-        Transforms.translate(g, cx, cy);
-        Transforms.scale(g, scale, scale);
-        Transforms.translate(g, -cx, -cy);
-
-        boolean folderOpen = inHomeFolder();
-        PhoneChassis.drawScreenBackground(g, phoneLeft, phoneTop, metrics.screenW(), sh);
-        if (folderOpen) {
-            if (!folderBackdrop.drawDesktop(g, phoneLeft, phoneTop, metrics)) {
-                homeGrid.render(g, phoneLeft, phoneTop, metrics, font, nowMs, NO_MOUSE, NO_MOUSE, partialTick);
-            }
-            g.fill(phoneLeft, phoneTop, phoneLeft + metrics.screenW(), phoneTop + sh, 0x66080C16);
-        } else {
-            folderBackdrop.clearDesktop();
-        }
-        PhoneChassis.drawStatusBar(g, font, phoneLeft, phoneTop, metrics, !folderOpen);
-
         switch (mode) {
             case CHANGELOG -> changelogPage.render(g, phoneLeft, phoneTop, sw, sh, statusH, navH, font, false, mouseX, mouseY);
-            case MAIN -> {
-                if (folderOpen) {
-                    homeFolder.render(g, phoneLeft, phoneTop, metrics, font, mouseX, mouseY, partialTick, folderBackdrop);
-                } else {
-                    homeGrid.render(g, phoneLeft, phoneTop, metrics, font, nowMs, mouseX, mouseY, partialTick);
-                    if (!changelogPopup) {
-                        var window = Minecraft.getInstance().getWindow();
-                        folderBackdrop.rememberDesktop(phoneLeft, phoneTop, metrics, scale,
-                                window.getGuiScaledWidth(), window.getGuiScaledHeight());
-                    }
-                }
-            }
+            case MAIN -> { }
             case SETTINGS          -> {
                 buildSettingItems();
                 settingsList.render(g, phoneLeft, phoneTop,
@@ -1049,7 +1165,7 @@ public final class PhoneScreen extends PhoneScreenBase {
             case CHAT_GROUP_CREATE -> {
                 chatGroupCreate.render(g, phoneLeft, phoneTop, sw, sh, statusH, navH, mouseX, mouseY, font, partialTick);
                 UUID created = chatGroupCreate.consumeCreated();
-                if (created != null) { pendingConversationPeer = created; navigateTo(Mode.CHAT_GROUP_CONVERSATION); }
+                if (created != null) { pendingConversationFtbTeam = false; pendingConversationPeer = created; navigateTo(Mode.CHAT_GROUP_CONVERSATION); }
             }
             case CHAT_GROUP_DETAILS -> {
                 chatGroupDetails.render(g, phoneLeft, phoneTop, sw, sh, statusH, navH, mouseX, mouseY, font);
@@ -1064,7 +1180,10 @@ public final class PhoneScreen extends PhoneScreenBase {
                     sw, sh, statusH, navH,
                     mouseX, mouseY, font);
             case CHAT_CONVERSATION, CHAT_GROUP_CONVERSATION -> {
-                if (mode == Mode.CHAT_GROUP_CONVERSATION && com.november.mcphone.feature.chat.group.net.GroupClientCache.removed(pendingConversationPeer)) {
+                if (chatConversation.isFtbTeam() && !chatConversation.channelAvailable()) {
+                    // 退出/更换队伍或关闭队伍聊天开关后，旧会话与草稿一起作废，回聊天列表。
+                    navigateTo(Mode.CHAT);
+                } else if (mode == Mode.CHAT_GROUP_CONVERSATION && com.november.mcphone.feature.chat.group.net.GroupClientCache.removed(pendingConversationPeer)) {
                     tellPlayer("mcphone.chat.group.removed"); navigateTo(chatReturnMode);
                 } else chatConversation.render(g, phoneLeft, phoneTop, sw, sh, statusH, navH, mouseX, mouseY, partialTick, font);
             }
@@ -1090,23 +1209,6 @@ public final class PhoneScreen extends PhoneScreenBase {
                     sw, sh, statusH, navH,
                     mouseX, mouseY, partialTick, font);
         }
-
-        PhoneChassis.drawNavBar(g, font, phoneLeft, phoneTop, metrics, mouseX, mouseY, !folderOpen);
-        if (changelogPopup) {
-            changelogDialog.render(g, phoneLeft, phoneTop, metrics.screenW(), sh, statusH, navH,
-                    font, true, pointerX, pointerY);
-            if (changelogRecord != null) {
-                ChangelogClient.shown(changelogRecord);
-                changelogRecord = null;
-            }
-        }
-
-        // 外壳最后画，盖在不透明的状态栏与导航栏之上；仍在 pushPose 内，开机动画要一起缩放。
-        // 外壳圈的是【整块屏幕】，不是页面能用的那块，所以这里也不能用上面的 sw
-        PhoneChassis.drawFrame(g, phoneLeft, phoneTop, metrics.screenW(), sh, metrics);
-
-        Transforms.pop(g);
-
     }
 
     private boolean inHomeFolder() {
@@ -1279,13 +1381,37 @@ public final class PhoneScreen extends PhoneScreenBase {
             if (changelogDialog.mouseClicked(unscaledX(rawX), unscaledY(rawY), button)) changelogPopup = false;
             return true;
         }
+        long time = AppTransitionRenderer.now();
+        finishMotion(time);
+        if (transitioning()) {
+            if (button != 0) return true;
+            double x = unscaledX(rawX), y = unscaledY(rawY);
+            if (!isInsidePhone(x, y)) {
+                if (homeFolder.moving()) homeFolder.collapse(time);
+                else onClose();
+                return true;
+            }
+            switch (PhoneChassis.hitTestNavBar(x, y, phoneLeft, phoneTop, metrics)) {
+                case BACK, HOME -> {
+                    if (homeFolder.moving()) homeFolder.collapse(time);
+                    else if (!appMotion.closing()) returnHome();
+                }
+                case TASKS -> { if (hudMode) PhoneHud.showFullscreen(this); else PhoneHud.showAsHud(this); }
+                case NONE -> {
+                    if (homeFolder.moving()) homeFolder.reverse(time);
+                    else if (appMotion.closing()) appMotion.reopenAt(x - phoneLeft, y - phoneTop, time);
+                    else returnHome();
+                }
+            }
+            return true;
+        }
         // 绑键界面等着的话这一下归它。正常情况下轮不到这里——AppHotkeyHandler 在
         // 更早的地方就收走并取消了事件；留着是兜底：万一哪个模组把那条事件截了，
         // 屏幕这条路还在。两条都试过之后仍然绑不上，那就说明这一下压根没进游戏
         if (captureHotkeyMouse(nativeButton)) return true;
         // 改名时同一次点击只交给输入框，点框外也不会顺带触发导航栏或收起手机。
         if (inHomeFolder() && (button != 0 || homeFolder.isRenaming())) {
-            homeFolder.click(unscaledX(rawX), unscaledY(rawY), button);
+            homeFolder.click(unscaledX(rawX), unscaledY(rawY), button, time);
             return true;
         }
 
@@ -1322,7 +1448,7 @@ public final class PhoneScreen extends PhoneScreenBase {
         // 点在机身外＝收起手机，哪一页都一样。判定必须在分发之前：
         // 各页的 mouseClicked 一律 yield true 把点击吞掉，放到后面就永远轮不到
         if (!isInsidePhone(mx, my)) {
-            if (inHomeFolder()) homeFolder.back();
+            if (inHomeFolder()) homeFolder.back(time);
             else onClose();
             return true;
         }
@@ -1344,8 +1470,8 @@ public final class PhoneScreen extends PhoneScreenBase {
                 return true;
             }
             case HOME -> {
-                homeFolder.close();
-                navigateTo(Mode.MAIN);
+                if (inHomeFolder()) homeFolder.collapse(time);
+                else returnHome();
                 return true;
             }
             case TASKS -> {
@@ -1360,7 +1486,7 @@ public final class PhoneScreen extends PhoneScreenBase {
             case CHANGELOG -> { changelogPage.mouseClicked(mx, my, button); yield true; }
             case MAIN -> {
                 if (inHomeFolder()) {
-                    homeFolder.click(mx, my, button);
+                    homeFolder.click(mx, my, button, time);
                     yield true;
                 }
                 if (homeGrid.mousePressed(mx, my)) yield true;
@@ -1482,13 +1608,22 @@ public final class PhoneScreen extends PhoneScreenBase {
                 }
                 UUID open = chatList.consumeOpenRequest();
                 if (open != null) {
+                    pendingConversationFtbTeam = false;
                     pendingConversationPeer = open;
                     navigateTo(Mode.CHAT_CONVERSATION);
                 }
                 if (chatList.consumeContactsRequest()) navigateTo(Mode.CHAT_CONTACTS);
                 if (chatList.consumeProfileRequest()) navigateTo(Mode.CHAT_PROFILE);
                 UUID group = chatList.consumeGroupOpenRequest();
-                if (group != null) { pendingConversationPeer = group; navigateTo(Mode.CHAT_GROUP_CONVERSATION); }
+                if (group != null) { pendingConversationFtbTeam = false; pendingConversationPeer = group; navigateTo(Mode.CHAT_GROUP_CONVERSATION); }
+                if (chatList.consumeFtbTeamOpenRequest()) {
+                    UUID team = FtbTeamsChat.teamId();
+                    if (team != null) {
+                        pendingConversationFtbTeam = true;
+                        pendingConversationPeer = team;
+                        navigateTo(Mode.CHAT_GROUP_CONVERSATION);
+                    }
+                }
                 yield true;
             }
             case CHAT_PROFILE, CHAT_PLAYER_PROFILE -> {
@@ -1503,9 +1638,9 @@ public final class PhoneScreen extends PhoneScreenBase {
             case CHAT_CONTACTS -> {
                 chatContacts.mouseClicked(mx, my, button);
                 UUID peer = chatContacts.consumeOpenRequest();
-                if (peer != null) { pendingConversationPeer = peer; navigateTo(Mode.CHAT_CONVERSATION); }
+                if (peer != null) { pendingConversationFtbTeam = false; pendingConversationPeer = peer; navigateTo(Mode.CHAT_CONVERSATION); }
                 UUID group = chatContacts.consumeGroupOpenRequest();
-                if (group != null) { pendingConversationPeer = group; navigateTo(Mode.CHAT_GROUP_CONVERSATION); }
+                if (group != null) { pendingConversationFtbTeam = false; pendingConversationPeer = group; navigateTo(Mode.CHAT_GROUP_CONVERSATION); }
                 UUID profile=chatContacts.consumeProfileRequest();
                 if (profile!=null) openPlayerProfile(profile);
                 ChatContacts.Action action = chatContacts.consumeAction();
@@ -1535,6 +1670,7 @@ public final class PhoneScreen extends PhoneScreenBase {
                     yield true;
                 }
                 if (chatConversation.consumeDetailsRequest()) {
+                    if (chatConversation.isFtbTeam()) yield true;
                     if (chatConversation.isGroup()) navigateTo(Mode.CHAT_GROUP_DETAILS);
                     else openPlayerProfile(chatConversation.peer(),chatConversation.title());
                     yield true;
@@ -1595,7 +1731,7 @@ public final class PhoneScreen extends PhoneScreenBase {
     }
 
     @Override public void mouseMoved(double rawX, double rawY) {
-        if (changelogPopup) return;
+        if (changelogPopup || movingApp()) return;
         if (mode == Mode.ADDON_PAGE && !hudDragging) {
             updateAddonContext();
             double mx = unscaledX(rawX), my = unscaledY(rawY);
@@ -1610,7 +1746,7 @@ public final class PhoneScreen extends PhoneScreenBase {
     @Override
     public boolean mouseDragged(double rawX, double rawY, int nativeButton, double dx, double dy) {
         final int button = PhoneScreenBase.pageButton(nativeButton);
-        if (changelogPopup) return true;
+        if (changelogPopup || transitioning()) return true;
         if (mode == Mode.CHAT && chatList.hasContextMenu()) return true;
         // 系统的机身拖动优先于附属内容拖动。
         if (hudDragging) {
@@ -1661,7 +1797,7 @@ public final class PhoneScreen extends PhoneScreenBase {
     @Override
     public boolean mouseReleased(double rawX, double rawY, int nativeButton) {
         final int button = PhoneScreenBase.pageButton(nativeButton);
-        if (changelogPopup) return true;
+        if (changelogPopup || transitioning()) return true;
         if (mode == Mode.CHAT && chatList.hasContextMenu()) return true;
         if (hudDragging) {
             hudDragging = false;
@@ -1685,8 +1821,8 @@ public final class PhoneScreen extends PhoneScreenBase {
             double mx = unscaledX(rawX);
             double my = unscaledY(rawY);
             FolderDrag outbound = homeFolder.release(mx, my, button, app -> {
-                homeFolder.close();
-                launchApp(app);
+                var icon = homeFolder.launchIcon(mx, my, phoneLeft, phoneTop);
+                launchFromIcon(app, icon, homeFolder.origin());
             });
             if (outbound != null) {
                 continueFolderDrag(outbound, mx, my);
@@ -1698,11 +1834,12 @@ public final class PhoneScreen extends PhoneScreenBase {
                 && homeGrid.mouseReleased(unscaledX(rawX), unscaledY(rawY))) {
             HomeArrangement.Entry entry = homeGrid.consumeOpenRequest();
             if (entry instanceof HomeArrangement.Folder folder) {
-                homeFolder.open(folder.id());
-                folderBackdrop.captureDesktop();
+                var icon = homeGrid.iconFor(folder.id(), false);
+                homeFolder.open(folder.id(), icon, metrics, AppTransitionRenderer.now());
+                folderBackdrop.captureDesktop(homeGrid.cellBounds(icon));
             } else if (entry instanceof HomeArrangement.App app) {
                 IPhoneApp launch = PhoneScreenRegistry.homeApp(app.id());
-                if (launch != null) launchApp(launch);
+                if (launch != null) launchFromIcon(launch, homeGrid.iconFor(app.id(), false), null);
             }
             return true;
         }
@@ -1723,6 +1860,7 @@ public final class PhoneScreen extends PhoneScreenBase {
             changelogDialog.scroll(unscaledX(rawX), unscaledY(rawY), scrollY);
             return true;
         }
+        if (transitioning()) return true;
         // 全屏读书：翻页，与坐标无关
         if (fullscreenReading() && txtReader.mouseScrolled(scrollY, font)) return true;
 
@@ -1800,8 +1938,10 @@ public final class PhoneScreen extends PhoneScreenBase {
             if (keyCode == InputConstants.KEY_ESCAPE) changelogPopup = false;
             return true;
         }
-        if (inHomeFolder() && homeFolder.keyPressed(keyCode, scanCode, modifiers)) return true;
-        if (keyCode == 256 && mode == Mode.MAIN && homeGrid.cancelDrag()) return true;
+        // 打开时仍按原来的焦点规则分发键盘，避免在搜索框里输入 e 被当成背包键。
+        if (closingApp() && keyCode != InputConstants.KEY_ESCAPE) return true;
+        if (inHomeFolder() && homeFolder.keyPressed(keyCode, scanCode, modifiers, AppTransitionRenderer.now())) return true;
+        if (keyCode == InputConstants.KEY_ESCAPE && mode == Mode.MAIN && homeGrid.cancelDrag()) return true;
         if (mode == Mode.ADDON_PAGE) updateAddonContext();
         // App 管理页正等着玩家按一个键当快捷键。这一下不是在操作手机，是在绑键，
         // 所以要抢在下面 ESC 关机之前——在那一页上 ESC 的意思是"清除这个绑定"
@@ -1862,8 +2002,8 @@ public final class PhoneScreen extends PhoneScreenBase {
         }
 
         if (minecraft != null && com.november.mcphone.platform.client.PhoneKeyInput.matches(minecraft.options.keyInventory,keyCode,scanCode)) {
-            if (inHomeFolder()) homeFolder.back();
-            else if (mode != Mode.MAIN) back();
+            if (inHomeFolder()) homeFolder.back(AppTransitionRenderer.now());
+            else if (mode != Mode.MAIN) returnHome();
             else onClose();
             return true;
         }
@@ -1893,7 +2033,7 @@ public final class PhoneScreen extends PhoneScreenBase {
 
     /** 26.1 的码点事件直接走此入口；老目标继续经 char 重载送入页面。 */
     public boolean charTyped(int codePoint, int modifiers) {
-        if (changelogPopup) return true;
+        if (changelogPopup || closingApp()) return true;
         if (inHomeFolder()) { homeFolder.charTyped(codePoint, modifiers); return true; }
         if (mode == Mode.ADDON_PAGE) {
             updateAddonContext();
@@ -1905,7 +2045,7 @@ public final class PhoneScreen extends PhoneScreenBase {
     /** 字符提交；粘贴快捷键由 keyPressed 和文本控件处理。 */
     @Override
     public boolean charTyped(char c, int modifiers) {
-        if (changelogPopup) return true;
+        if (changelogPopup || closingApp()) return true;
         if (inHomeFolder()) { homeFolder.charTyped(c, modifiers); return true; }
         if (mode == Mode.CHAT && chatList.hasContextMenu()) return true;
         if (mode == Mode.ADDON_PAGE) {
@@ -1953,6 +2093,8 @@ public final class PhoneScreen extends PhoneScreenBase {
      * （手机离开副手）。它不是幂等的，重复调会把已经清过的状态再清一遍。
      */
     void shutdown() {
+        boolean returningHome = closingApp();
+        appMotion = null;
         folderBackdrop.close();
         homeGrid.cancelInput();
         homeFolder.close();
@@ -1963,8 +2105,10 @@ public final class PhoneScreen extends PhoneScreenBase {
         // 正在读的那本 txt 记成书架：那一页攥着整本书的文本，关机时必须放掉
         // （见 TxtReaderPage.close），下次开机没有可续的东西，停在书架上最贴近。
         // 这一步在这里做而不在 PhoneSession 里：TXT_BOOK 这个常量只有本目标有
-        PhoneSession.save(location, mode == Mode.TXT_BOOK ? Mode.READER
-                : (mode == Mode.CHAT_PLAYER_PROFILE ? profileReturnMode : mode == Mode.CHAT_ADD_CONTACT ? chatReturnMode : (mode == Mode.CHAT_PHOTO_PICKER || mode == Mode.CHAT_STICKER_PICKER ? conversationMode() : mode)), pendingConversationPeer);
+        Mode savedMode = returningHome ? Mode.MAIN : mode == Mode.TXT_BOOK ? Mode.READER
+                : (mode == Mode.CHAT_PLAYER_PROFILE ? profileReturnMode : mode == Mode.CHAT_ADD_CONTACT ? chatReturnMode : (mode == Mode.CHAT_PHOTO_PICKER || mode == Mode.CHAT_STICKER_PICKER ? conversationMode() : mode));
+        PhoneSession.save(location, savedMode, pendingConversationPeer,
+                savedMode == Mode.CHAT_GROUP_CONVERSATION && (pendingConversationFtbTeam || chatConversation.isFtbTeam()));
 
         if (mode == Mode.GALLERY) gallery.close();
         if (mode == Mode.CHAT_PHOTO_PICKER) chatPhotoPicker.close();
@@ -2049,6 +2193,9 @@ public final class PhoneScreen extends PhoneScreenBase {
     void syncDevice() {
         DeviceMetrics now = metricsAt(location);
         if (now.equals(this.metrics)) return;
+        if (closingApp()) navigateTo(Mode.MAIN);
+        appMotion = null;
+        homeFolder.close();
         this.metrics = now;
         invalidateLayout();
     }

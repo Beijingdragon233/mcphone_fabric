@@ -147,7 +147,7 @@ public abstract class PhoneScreenBase extends Screen {
     public boolean keyPressed(KeyEvent event) {
         pendingKey = event;
         try {
-            return keyPressed(event.keycode(), event.key(), event.modifiers());
+            return keyPressed(event.key(), event.keycode(), event.modifiers());
         } finally {
             pendingKey = null;
         }
@@ -155,8 +155,9 @@ public abstract class PhoneScreenBase extends Screen {
 
     /**
      * 中立形状。{@code keyCode} 对应 {@code KeyEvent.key()}（SDL 物理 scancode），
-     * {@code scanCode} 对应 {@code KeyEvent.keycode()}（SDL 虚拟键码）—— 与 1.21.1 那三个
-     * 参数按位置对得上，共用代码里的 {@code InputConstants.KEY_*} 常量在本支也是 scancode。
+     * {@code scanCode} 对应 {@code KeyEvent.keycode()}（SDL 快捷键码）—— 本支的
+     * {@code InputConstants.KEY_*} 常量（如 ESC=41、回车=40）就是物理 scancode，
+     * 所以 keyCode 必须放第一个参数。
      */
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
         KeyEvent e = pendingKey;
@@ -167,7 +168,7 @@ public abstract class PhoneScreenBase extends Screen {
     public boolean keyReleased(KeyEvent event) {
         pendingKey = event;
         try {
-            return keyReleased(event.keycode(), event.key(), event.modifiers());
+            return keyReleased(event.key(), event.keycode(), event.modifiers());
         } finally {
             pendingKey = null;
         }

@@ -52,6 +52,7 @@ final class ChatComposer {
     }
     private final ChatInputMenu inputMenu;
     private EditBox box;
+    private boolean imagesAllowed = true;
     private boolean sendHovered, attachBtnHovered, stickerHovered, attachMenuOpen;
     private boolean inputFocused = true;
     private ChatAttachment attachHovered, pendingAttach;
@@ -64,6 +65,7 @@ final class ChatComposer {
         inputMenu = new ChatInputMenu(clipboard, this::paste, painter);
     }
     boolean hasContextMenu() { return inputMenu.isOpen(); }
+    void setImagesAllowed(boolean value) { imagesAllowed = value; }
     boolean dismissContextMenu() { return inputMenu.dismiss(); }
     boolean contextMouseClicked(double mx, double my, int button) { return inputMenu.mouseClicked(mx, my, button); }
     boolean openContextMenu(double mx, double my) {
@@ -157,7 +159,7 @@ final class ChatComposer {
         String send = Component.translatable("mcphone.chat.send").getString();
         boolean hasText = box != null && ChatLayout.hasText(box.getValue());
         var layout = ChatLayout.composer(w, ChatUi.width(font, send, ChatLayout.SEND_SCALE), hasText);
-        boolean canSendImages = ServerConfig.allowChatImages() && !ChatImageSender.isFull();
+        boolean canSendImages = imagesAllowed && ServerConfig.allowChatImages() && !ChatImageSender.isFull();
         int barX = x + layout.inputX();
         int boxW = layout.inputWidth();
         float iconY = y + (INPUT_H - ATTACH_BTN) / 2f;

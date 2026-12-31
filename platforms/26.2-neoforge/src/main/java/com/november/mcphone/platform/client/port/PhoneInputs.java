@@ -34,7 +34,7 @@ public final class PhoneInputs {
     }
 
     public static boolean isCopy(int key) {
-        return control() && key == InputConstants.KEY_C;
+        return key == InputConstants.KEY_C && control();
     }
 
     public static int modifiers() {

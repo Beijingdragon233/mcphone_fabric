@@ -1,6 +1,13 @@
 package com.november.mcphone.platform.client.port;
 
+import com.mojang.blaze3d.buffers.GpuBuffer;
+import com.mojang.blaze3d.systems.CommandEncoder;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.textures.GpuTexture;
+import com.mojang.blaze3d.textures.TextureFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.november.mcphone.MCphone;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.renderer.RenderPipelines;
@@ -11,9 +18,49 @@ import net.minecraft.world.item.ItemStack;
 import org.joml.Matrix3x2f;
 import org.joml.Matrix4f;
 import java.util.function.Consumer;
+import java.util.function.IntBinaryOperator;
 
 /** 26.1 的 GUI 提取接口；共用页面保留原有布局坐标和调用顺序。 */
 public final class PhoneGraphics {
+    /** 局部回读缓冲所需的字节容量。 */
+    public static long readbackBytes(GpuTexture source, int width, int height) {
+        return (long) width * height * source.getFormat().pixelSize();
+    }
+
+    /** 由 PhoneGraphics（port 包不参与原版符号绑定）执行局部回读，避免 RenderSystem 标识符被绑定替换。 */
+    public static void captureDesktopRegion(int x, int y, int width, int height,
+                                            Consumer<IntBinaryOperator> receiver) {
+        var target = Minecraft.getInstance().getMainRenderTarget();
+        var texture = target.getColorTexture();
+        if (texture == null || texture.getFormat() != TextureFormat.RGBA8) return;
+        if (x < 0 || y < 0 || x + width > target.width || y + height > target.height) return;
+        var device = RenderSystem.getDevice();
+        var encoder = device.createCommandEncoder();
+        int bottom = target.height - y - height;
+        int usage = GpuBuffer.USAGE_COPY_DST | GpuBuffer.USAGE_MAP_READ | GpuBuffer.USAGE_HINT_CLIENT_STORAGE;
+        long capacity = readbackBytes(texture, width, height);
+        var buffer = device.createBuffer(() -> "MCphone desktop", usage, capacity);
+        try {
+            CommandEncoder copyEncoder = encoder;
+            encoder.copyTextureToBuffer(texture, buffer, 0, () -> {
+                try {
+                    int[] pixels = new int[width * height];
+                    try (GpuBuffer.MappedView view = copyEncoder.mapBuffer(buffer, true, false)) {
+                        view.data().order(java.nio.ByteOrder.LITTLE_ENDIAN).asIntBuffer().get(pixels);
+                    }
+                    receiver.accept((px, py) -> pixels[(height - 1 - py) * width + px] | 0xFF000000);
+                } catch (RuntimeException e) {
+                    MCphone.LOGGER.warn("[MCphone] Could not read the desktop region", e);
+                } finally {
+                    buffer.close();
+                }
+            }, 0, x, bottom, width, height);
+        } catch (RuntimeException | Error e) {
+            buffer.close();
+            throw e;
+        }
+    }
+
     private final GuiGraphicsExtractor graphics;
     private final PoseStack pose = new PoseStack();
     public PhoneGraphics(GuiGraphicsExtractor graphics) {

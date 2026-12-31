@@ -16,6 +16,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.function.IntSupplier;
 import javax.imageio.ImageIO;
 
 /**
@@ -50,6 +53,22 @@ public final class ImageCodec {
      * 怪比例），不能写死。
      */
     public record Texture(ResourceLocation location, int width, int height) {}
+
+    /** 渲染线程的访问序缓存。淘汰和清空时释放纹理，单独取走的条目由调用方释放。 */
+    public static <K> Map<K, Texture> textureCache(IntSupplier limit) {
+        return new LinkedHashMap<>(limit.getAsInt() + 1, .75f, true) {
+            @Override protected boolean removeEldestEntry(Map.Entry<K, Texture> eldest) {
+                if (size() <= limit.getAsInt()) return false;
+                release(eldest.getValue());
+                return true;
+            }
+
+            @Override public void clear() {
+                values().forEach(ImageCodec::release);
+                super.clear();
+            }
+        };
+    }
 
     /**
      * 一张压好、可以直接发出去的 PNG。
@@ -210,23 +229,41 @@ public final class ImageCodec {
         }
     }
 
-    /** 把已就绪的 NativeImage 注册成贴图。必须在渲染线程调用 */
+    /** 在渲染线程接管像素。上传失败时也由这里释放，调用方无需再次关闭。 */
     public static Texture upload(NativeImage image, String namePrefix) {
-        ResourceLocation location = ResourceLocation.fromNamespaceAndPath(
-                MCphone.MODID, namePrefix + (textureSeq++));
+        boolean registered = false;
+        try {
+            ResourceLocation location = ResourceLocation.fromNamespaceAndPath(
+                    MCphone.MODID, namePrefix + (textureSeq++));
 
-        // 尺寸要在 register 之前取：DynamicTexture / 26.4 TextureResources 接管 NativeImage 后不该再碰它
-        int width = image.getWidth();
-        int height = image.getHeight();
-        Textures.registerDynamic(location, () -> location.toString(), image);
-        return new Texture(location, width, height);
+            // 尺寸要在 register 之前取：DynamicTexture / 26.4 TextureResources 接管 NativeImage 后不该再碰它
+            int width = image.getWidth();
+            int height = image.getHeight();
+            Textures.registerDynamic(location, () -> location.toString(), image);
+            registered = true;
+            return new Texture(location, width, height);
+        } catch (RuntimeException | Error e) {
+            // 注册成功前失败说明像素尚未被 TextureManager/TextureResources 接管，需自行归还。
+            if (!registered) image.close();
+            throw e;
+        }
     }
 
-    /** 归还显存。贴图不再显示时必须调，否则它会一直留在 TextureManager 里 */
+    /**
+     * 归还显存。贴图不再显示时必须调，否则它会一直留在 TextureManager 里。
+     *
+     * <p>GL 纹理只能在渲染线程删除。Fabric 的断线回调跑在 Netty 线程上，
+     * 聊天面板缓存和图片缓存会在那里被清空；从别的线程调用时改派回渲染线程，
+     * 避免 TextureManager 删除失败后把贴图留在显存里。
+     */
     public static void release(Texture texture) {
-        if (texture != null) {
-            Textures.releaseDynamic(texture.location());
+        if (texture == null) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc != null && !mc.isSameThread()) {
+            mc.execute(() -> Textures.releaseDynamic(texture.location()));
+            return;
         }
+        Textures.releaseDynamic(texture.location());
     }
 
     private static NativeImage scaleToNative(BufferedImage src, int maxSide, String what) {
@@ -237,8 +274,38 @@ public final class ImageCodec {
         return toNative(scaleDown(src, maxSide));
     }
 
-    /** ARGB → ABGR（NativeImage 的内部字节序） */
-    static NativeImage toNative(BufferedImage src) {
+    /** 两层非预乘 ARGB 的 source-over 合成。 */
+    public static int over(int front, int back) {
+        int alpha = front >>> 24;
+        if (alpha == 0) return back;
+        if (alpha == 255 || (back >>> 24) == 0) return front;
+        int a = alpha * 255, b = (back >>> 24) * (255 - alpha);
+        int sum = a + b;
+        int result = ((sum + 127) / 255) << 24;
+        for (int shift = 0; shift < 24; shift += 8) {
+            int channel = ((front >> shift & 255) * a + (back >> shift & 255) * b + sum / 2) / sum;
+            result |= channel << shift;
+        }
+        return result;
+    }
+
+    /** 给模糊层补色。取各采样格中心，避免首次点按时启动 Java2D 绘图环境。 */
+    public static BufferedImage sampleBackground(BufferedImage source, int width, int height, int background) {
+        var result = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+        int sw = source == null ? 0 : source.getWidth(), sh = source == null ? 0 : source.getHeight();
+        for (int y = 0; y < height; y++) {
+            int sy = Math.min(sh - 1, (2 * y + 1) * sh / (2 * height));
+            for (int x = 0; x < width; x++) {
+                int sx = Math.min(sw - 1, (2 * x + 1) * sw / (2 * width));
+                int color = source == null ? background : over(source.getRGB(sx, sy), background);
+                result.setRGB(x, y, color);
+            }
+        }
+        return result;
+    }
+
+    /** ARGB → ABGR。调用方负责关闭返回值，或将它交给 upload。 */
+    public static NativeImage toNative(BufferedImage src) {
         int w = src.getWidth();
         int h = src.getHeight();
 

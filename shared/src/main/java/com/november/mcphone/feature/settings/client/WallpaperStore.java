@@ -1,6 +1,7 @@
 package com.november.mcphone.feature.settings.client;
 
 import com.november.mcphone.core.client.ClientPaths;
+import com.november.mcphone.core.client.ImageCodec;
 import com.november.mcphone.core.PhonePaths;
 import com.november.mcphone.feature.settings.WallpaperData;
 import com.november.mcphone.platform.client.Textures;
@@ -10,7 +11,6 @@ import net.minecraft.resources.ResourceLocation;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
@@ -92,26 +92,18 @@ public final class WallpaperStore {
 
     public static BufferedImage sampleScreen(WallpaperEntry wallpaper, int screenWidth, int screenHeight,
                                              int width, int height, int background) {
-        BufferedImage output = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
-        Graphics2D graphics = output.createGraphics();
-        try {
-            graphics.setColor(new Color(background));
-            graphics.fillRect(0, 0, width, height);
-            if (wallpaper == null) return output;
-            CoverCrop crop = coverCrop(wallpaper.imageWidth(), wallpaper.imageHeight(), screenWidth, screenHeight);
-            BufferedImage source = wallpaper.preview();
-            double scaleX = (double) source.getWidth() / wallpaper.imageWidth();
-            double scaleY = (double) source.getHeight() / wallpaper.imageHeight();
-            int left = (int) Math.floor(crop.x() * scaleX);
-            int top = (int) Math.floor(crop.y() * scaleY);
-            int right = Math.min(source.getWidth(), (int) Math.ceil((crop.x() + crop.width()) * scaleX));
-            int bottom = Math.min(source.getHeight(), (int) Math.ceil((crop.y() + crop.height()) * scaleY));
-            graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-            graphics.drawImage(source, 0, 0, width, height, left, top, right, bottom, null);
-            return output;
-        } finally {
-            graphics.dispose();
-        }
+        if (wallpaper == null) return ImageCodec.sampleBackground(null, width, height, background);
+        CoverCrop crop = coverCrop(wallpaper.imageWidth(), wallpaper.imageHeight(), screenWidth, screenHeight);
+        BufferedImage source = wallpaper.preview();
+        double scaleX = (double) source.getWidth() / wallpaper.imageWidth();
+        double scaleY = (double) source.getHeight() / wallpaper.imageHeight();
+        int left = Math.max(0, (int) Math.floor(crop.x() * scaleX));
+        int top = Math.max(0, (int) Math.floor(crop.y() * scaleY));
+        int right = Math.min(source.getWidth(), (int) Math.ceil((crop.x() + crop.width()) * scaleX));
+        int bottom = Math.min(source.getHeight(), (int) Math.ceil((crop.y() + crop.height()) * scaleY));
+        BufferedImage cropped = right > left && bottom > top
+                ? source.getSubimage(left, top, right - left, bottom - top) : null;
+        return ImageCodec.sampleBackground(cropped, width, height, background);
     }
 
     //  扫描 & 加载

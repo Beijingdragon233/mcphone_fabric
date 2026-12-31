@@ -12,6 +12,7 @@ import com.november.mcphone.feature.chat.ChatService;
 import com.november.mcphone.feature.chat.ChatMessageDeletionService;
 import com.november.mcphone.feature.chat.ChatDeletionResult;
 import com.november.mcphone.feature.chat.ChatOutcome;
+import com.november.mcphone.feature.chat.FtbTeamsBridge;
 import com.november.mcphone.feature.chat.ImageOutcome;
 import com.november.mcphone.feature.chat.TeleportService;
 import com.november.mcphone.core.net.RequestThrottle;
@@ -79,6 +80,12 @@ public final class ChatNetworking {
                 SendChatMessagePacket.TYPE,
                 SendChatMessagePacket.STREAM_CODEC,
                 ChatNetworking::handleSendMessage
+        );
+
+        MCphoneNetwork.registerToServer(
+                SendFtbTeamMessagePacket.TYPE,
+                SendFtbTeamMessagePacket.STREAM_CODEC,
+                ChatNetworking::handleSendFtbTeamMessage
         );
 
         MCphoneNetwork.registerToClient(
@@ -190,6 +197,13 @@ public final class ChatNetworking {
         if (message == null) return;
 
         ChatDelivery.deliver(sender, packet.target(), message);
+    }
+
+    /** FTB Teams 队伍消息在服务端按打开会话时的队伍 ID 复核当前队伍与成员权限。 */
+    private static void handleSendFtbTeamMessage(SendFtbTeamMessagePacket packet, ServerPlayer sender) {
+        if (FtbTeamsBridge.deliver(sender, packet.team(), packet.text()) == FtbTeamsBridge.Result.OK) return;
+        com.november.mcphone.platform.PlayerAccess.message(sender,
+                Component.translatable("mcphone.chat.ftbteam.send_rejected"), true);
     }
 
     /**

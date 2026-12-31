@@ -13,10 +13,16 @@ package com.november.mcphone.core.client.anim;
  *    弹层淡出）总是精确落在 0 或 1，而不是永远悬在 0.999。
  */
 public final class UiMotion {
+    /** 桌面图标与应用窗口之间的完整行程（轻快）。 */
+    public static final long APP_OPEN_MS = 300;
+    public static final long APP_CLOSE_MS = 260;
+    public static final long FOLDER_OPEN_MS = 240;
+    public static final long FOLDER_CLOSE_MS = 190;
+
     /** 面板开合：滑动 + 淡入。 */
     public static final long PANEL_MS = 150;
     /**
-     * 新消息入场。刻意是全 UI 最慢的过渡：这是内容揭示，不是输入响应，
+     * 新消息入场。这是内容揭示，不是输入响应，
      * 透明度在 200ms 以下走完，眼睛根本来不及识别成"淡入"。
      */
     public static final long MESSAGE_MS = 220;
@@ -43,6 +49,12 @@ public final class UiMotion {
     public static final long TOGGLE_MS = 140;
 
     private UiMotion() {
+    }
+
+    /** 在指定进度段内平滑过渡，段外保持在端点。 */
+    public static float smooth(float value, float from, float to) {
+        float t = Math.max(0f, Math.min(1f, (value - from) / (to - from)));
+        return t * t * (3f - 2f * t);
     }
 
     /**

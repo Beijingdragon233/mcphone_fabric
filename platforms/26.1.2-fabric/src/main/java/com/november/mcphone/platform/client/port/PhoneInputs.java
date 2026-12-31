@@ -34,7 +34,7 @@ public final class PhoneInputs {
     }
 
     public static boolean isCopy(int key) {
-        return control() && key == org.lwjgl.glfw.GLFW.GLFW_KEY_C;
+        return key == org.lwjgl.glfw.GLFW.GLFW_KEY_C && control();
     }
 
     public static int modifiers() {

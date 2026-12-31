@@ -7,6 +7,8 @@ import com.november.mcphone.core.client.PhoneTheme;
 import com.november.mcphone.core.client.PlayerAvatar;
 import com.november.mcphone.core.client.UnreadBadge;
 import com.november.mcphone.core.net.MCphoneNetwork;
+import com.november.mcphone.feature.chat.MessageBody;
+import com.november.mcphone.feature.chat.TextBody;
 import com.november.mcphone.feature.chat.net.ChatClientCache;
 import com.november.mcphone.feature.chat.net.ConversationSummary;
 import com.november.mcphone.feature.chat.net.RequestConversationsPacket;
@@ -41,6 +43,8 @@ public final class ChatList {
     private static final int TP_ICON_SIZE = ChatLayout.TELEPORT_ICON_SIZE;
     private final ChatNavigationBar navigation = new ChatNavigationBar();
     private final ChatContactSearch search = new ChatContactSearch();
+    private enum Preparation { NAVIGATION, SEARCH, ROWS, READY }
+    private Preparation preparation = Preparation.READY;
     private String rowQuery = "";
 
     private static int colorName() { return FontPalette.title(); }
@@ -51,11 +55,12 @@ public final class ChatList {
     private int scrollOffset;
     private ChatLayout.Rect plusBounds;
     private final ChatHomeMenu homeMenu = new ChatHomeMenu();
-    private boolean pendingCreate, hoveredGroup;
+    private boolean pendingCreate, hoveredGroup, hoveredFtbTeam, pendingFtbTeam;
     private UUID pendingGroup;
-    private record Row(ConversationSummary summary, GroupSummary group) {}
+    private record Row(ConversationSummary summary, GroupSummary group, boolean ftbTeam, String lastSender) {}
     private List<ConversationSummary> rowFriends;
     private List<GroupSummary> rowGroups;
+    private FtbTeamsChat.ListRow rowFtbTeam;
     private List<Row> cachedRows = List.of();
     private boolean pendingContacts, pendingProfile;
 
@@ -72,11 +77,32 @@ public final class ChatList {
 
     public void open() {
         close();
-        scrollOffset = 0;
+        preparation = Preparation.NAVIGATION;
         lastRequestMs = 0L;      // 置零＝下一帧立即请求
     }
 
+    /** 图标展开期间每帧只准备一项。首帧正文照常绘制，不等准备完成，也不提前发送请求。 */
+    public void prepareOpening(Font font, int screenWidth) {
+        int w = screenWidth - 2 * PAD;
+        switch (preparation) {
+            case NAVIGATION -> {
+                ChatUi.panel(ChatGlass.Surface.NAVIGATION, w, ChatLayout.TAB_HEIGHT, false);
+                preparation = Preparation.SEARCH;
+            }
+            case SEARCH -> {
+                search.prepare(font, w);
+                preparation = Preparation.ROWS;
+            }
+            case ROWS -> {
+                if (!rows().isEmpty()) ChatUi.panel(ChatGlass.Surface.CARD, w, rowHeight(font), false);
+                preparation = Preparation.READY;
+            }
+            case READY -> {}
+        }
+    }
+
     public void close() {
+        preparation = Preparation.READY;
         hoveredPeer = null;
         plusBounds = null;
         navigation.clear();
@@ -86,8 +112,8 @@ public final class ChatList {
         pendingAddContact = false;
         pendingClose = false;
         homeMenu.dismiss();
-        pendingCreate = hoveredGroup = false; pendingGroup = null;
-        rowFriends = null; rowGroups = null; cachedRows = List.of();
+        pendingCreate = hoveredGroup = hoveredFtbTeam = pendingFtbTeam = false; pendingGroup = null;
+        rowFriends = null; rowGroups = null; rowFtbTeam = null; cachedRows = List.of();
         search.reset(); rowQuery = ""; scrollOffset = 0;
     }
 
@@ -110,6 +136,7 @@ public final class ChatList {
         return out;
     }
     public UUID consumeGroupOpenRequest() { var out = pendingGroup; pendingGroup = null; return out; }
+    public boolean consumeFtbTeamOpenRequest() { boolean out = pendingFtbTeam; pendingFtbTeam = false; return out; }
     public boolean consumeCreateRequest() { boolean out = pendingCreate; pendingCreate = false; return out; }
 
     public boolean consumeAddContactRequest() {
@@ -136,6 +163,7 @@ public final class ChatList {
                        int screenW, int screenH, int statusH, int navH,
                        int mouseX, int mouseY, Font font) {
 
+        preparation = Preparation.READY;
         maybeRefresh();
 
         final int x = phoneLeft + PAD;
@@ -195,7 +223,7 @@ public final class ChatList {
     private void renderRows(GuiGraphics g, Font font, List<Row> list,
                             int x, int y, int w, int bottom, int mouseX, int mouseY) {
         final int rowH = rowHeight(font);
-        hoveredPeer = null; hoveredGroup = false;
+        hoveredPeer = null; hoveredGroup = hoveredFtbTeam = false;
         teleportHoveredPeer = null;
 
         for (int i = scrollOffset; i < list.size(); i++) {
@@ -203,24 +231,26 @@ public final class ChatList {
 
             var row = list.get(i); ConversationSummary c = row.summary();
             boolean hovered = !hasContextMenu() && ChatLayout.hit(mouseX, mouseY, x, y, w, rowH);
-            if (hovered) { hoveredPeer = c.id(); hoveredGroup = row.group() != null; }
+            if (hovered) { hoveredPeer = c.id(); hoveredGroup = row.group() != null; hoveredFtbTeam = row.ftbTeam(); }
             ChatUi.glass(g, ChatGlass.Surface.CARD, x, y, w, rowH, hovered);
 
-            if (renderRow(g, font, c, row.group(), x, y, w, mouseX, mouseY)) teleportHoveredPeer = c.id();
+            if (renderRow(g, font, row, x, y, w, mouseX, mouseY)) teleportHoveredPeer = c.id();
             y += rowH + ChatLayout.CARD_GAP;
         }
     }
 
     /** 返回鼠标是否停在这一行的传送图标上 */
-    private boolean renderRow(GuiGraphics g, Font font, ConversationSummary c, GroupSummary group,
+    private boolean renderRow(GuiGraphics g, Font font, Row row,
                               int x, int y, int w, int mouseX, int mouseY) {
+        ConversationSummary c = row.summary(); GroupSummary group = row.group();
+        boolean ftbTeam = row.ftbTeam();
         // 时间在右上、未读在右下；头像不再被数字压住。
         String right = GuiUtil.formatTime(c.lastTime());
         int rightW = ChatUi.width(font, right, ChatLayout.META_SCALE);
         // 传送图标只给在线的人。这里读的是【服务端】的开关 —— 它读得到，靠的是加载器
         // 把 SERVER 档的配置推给客户端；哪些目标做得到，见 versions/targets.json 的
         // server_config_sync。读错了只是图标显隐不对，真正的拦截在 TeleportService。
-        boolean canTeleport = group == null && c.online() && ServerConfig.allowFriendTeleport();
+        boolean canTeleport = group == null && !ftbTeam && c.online() && ServerConfig.allowFriendTeleport();
         String unread = c.unread() > 0 ? unreadLabel(c.unread()) : "";
         int badgeW = unread.isEmpty() ? 0 : Math.max(ChatLayout.UNREAD_HEIGHT, UnreadBadge.width(font, unread));
         var layout = ChatLayout.card(w, ChatUi.lineHeight(font, ChatLayout.TEXT_SCALE),
@@ -228,7 +258,11 @@ public final class ChatList {
         var frame = layout.avatarFrame();
         ChatUi.glass(g, ChatGlass.Surface.AVATAR, x + frame.x(), y + frame.y(),
                 frame.width(), frame.height(), false);
-        if (group == null) PlayerAvatar.draw(g, c.id(), x + frame.x() + ChatLayout.AVATAR_FRAME,
+        if (ftbTeam) ChatUi.sizedIcon(g, ChatUi.Icon.CHAT,
+                x + frame.x() + ChatLayout.AVATAR_FRAME + (AVATAR_SIZE - ChatLayout.ICON_SIZE) / 2f,
+                y + frame.y() + ChatLayout.AVATAR_FRAME + (AVATAR_SIZE - ChatLayout.ICON_SIZE) / 2f,
+                ChatLayout.ICON_SIZE, FontPalette.body());
+        else if (group == null) PlayerAvatar.draw(g, c.id(), x + frame.x() + ChatLayout.AVATAR_FRAME,
                 y + frame.y() + ChatLayout.AVATAR_FRAME, AVATAR_SIZE);
         else ChatGroupAvatar.draw(g, group, x + frame.x() + ChatLayout.AVATAR_FRAME,
                 y + frame.y() + ChatLayout.AVATAR_FRAME, AVATAR_SIZE);
@@ -236,7 +270,7 @@ public final class ChatList {
         int dot = ChatLayout.AVATAR_STATUS_SIZE;
         int dotX = x + frame.x() + frame.width() - dot;
         int dotY = y + frame.y() + frame.height() - dot;
-        if (group == null) g.fill(dotX, dotY, dotX + dot, dotY + dot,
+        if (group == null && !ftbTeam) g.fill(dotX, dotY, dotX + dot, dotY + dot,
                 c.online() ? PlayerAvatar.COLOR_ONLINE : PlayerAvatar.COLOR_OFFLINE);
 
         int nameX = x + layout.textX();
@@ -266,7 +300,8 @@ public final class ChatList {
             preview = c.last().isPresent()
                     ? c.last().get().preview().getString()
                     : Component.translatable("mcphone.chat.no_message").getString();
-            if (group != null && group.last().isPresent()) preview = group.last().get().senderName() + ": " + preview;
+            if (ftbTeam && !row.lastSender().isEmpty()) preview = row.lastSender() + ": " + preview;
+            else if (group != null && group.last().isPresent()) preview = group.last().get().senderName() + ": " + preview;
             previewColor = colorPreview();
         }
         ChatUi.preview(g, font, preview, nameX, y + layout.previewY(), layout.previewWidth(), previewColor);
@@ -299,7 +334,8 @@ public final class ChatList {
         }
 
         if (hoveredPeer != null) {
-            if (hoveredGroup) pendingGroup = hoveredPeer; else pendingOpen = hoveredPeer;
+            if (hoveredFtbTeam) pendingFtbTeam = true;
+            else if (hoveredGroup) pendingGroup = hoveredPeer; else pendingOpen = hoveredPeer;
             return true;
         }
         return false;
@@ -326,7 +362,7 @@ public final class ChatList {
     }
     private void invalidateSearchHits() {
         // 输入发生在两次绘制之间，旧行的悬停不能触发打开或传送。
-        if (!rowQuery.equals(search.query())) { hoveredPeer = teleportHoveredPeer = null; hoveredGroup = false; }
+        if (!rowQuery.equals(search.query())) { hoveredPeer = teleportHoveredPeer = null; hoveredGroup = hoveredFtbTeam = false; }
     }
 
     /** 传送图标：悬停先铺高亮，再画贴图，没有贴图就画 → 字符兜底 */
@@ -355,15 +391,21 @@ public final class ChatList {
     }
     private List<Row> rows() {
         var friends = ChatClientCache.getConversations(); var groups = GroupClientCache.groups();
+        var ftb = FtbTeamsChat.listRow();
         String query = search.query();
-        if (friends == rowFriends && groups == rowGroups && rowQuery.equals(query)) return cachedRows;
+        if (friends == rowFriends && groups == rowGroups && ftb == rowFtbTeam && rowQuery.equals(query)) return cachedRows;
         if (!rowQuery.equals(query)) scrollOffset = 0;
         rowQuery = query;
-        rowFriends = friends; rowGroups = groups;
+        rowFriends = friends; rowGroups = groups; rowFtbTeam = ftb;
         var out = new java.util.ArrayList<Row>();
-        friends.stream().filter(c -> ChatContactDirectory.matches(c.name(), query)).forEach(c -> out.add(new Row(c, null)));
+        friends.stream().filter(c -> ChatContactDirectory.matches(c.name(), query)).forEach(c -> out.add(new Row(c, null, false, "")));
         groups.stream().filter(group -> ChatContactDirectory.matches(group.name(), query)).forEach(group -> out.add(new Row(new ConversationSummary(group.id(), group.name(), false,
-                group.last().map(m -> m.message().body()), group.lastTime(), group.unread()), group)));
+                group.last().map(m -> m.message().body()), group.lastTime(), group.unread()), group, false, "")));
+        if (ftb != null && ChatContactDirectory.matches(ftb.title(), query)) {
+            MessageBody body = ftb.lastBody().isEmpty() ? null : new TextBody(ftb.lastBody());
+            out.add(new Row(new ConversationSummary(ftb.teamId(), ftb.title(), false,
+                    java.util.Optional.ofNullable(body), ftb.lastTime(), 0), null, true, ftb.lastSender()));
+        }
         out.sort(java.util.Comparator.comparingLong((Row row) -> row.summary().lastTime()).reversed());
         cachedRows = List.copyOf(out); return cachedRows;
     }
